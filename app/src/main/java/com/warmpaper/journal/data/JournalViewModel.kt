@@ -1,0 +1,540 @@
+package com.warmpaper.journal.data
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.warmpaper.journal.model.*
+import com.warmpaper.journal.network.AiChatClient
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class JournalViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("warm_paper_journal_prefs", Context.MODE_PRIVATE)
+
+    var activeTab by mutableStateOf(TabId.HOME)
+        private set
+
+    var profile by mutableStateOf(InitialData.INITIAL_PROFILE)
+        private set
+
+    var todos by mutableStateOf(InitialData.INITIAL_TODOS)
+        private set
+
+    var timelineNodes by mutableStateOf(InitialData.INITIAL_TIMELINE_NODES)
+        private set
+
+    var journals by mutableStateOf(InitialData.INITIAL_JOURNALS)
+        private set
+
+    var chatSessions by mutableStateOf(InitialData.INITIAL_CHAT_SESSIONS)
+        private set
+
+    var activeChatId by mutableStateOf(InitialData.INITIAL_CHAT_SESSIONS.first().id)
+        private set
+
+    var trashItems by mutableStateOf(InitialData.INITIAL_TRASH_ITEMS)
+        private set
+
+    var journalView by mutableStateOf(JournalViewMode.MONTH)
+        private set
+
+    var selectedJournalId by mutableStateOf("aug4")
+        private set
+
+    var draftTitle by mutableStateOf("")
+    var draftContent by mutableStateOf("")
+    var draftMood by mutableStateOf("宁静专注")
+
+    var isSendingAi by mutableStateOf(false)
+        private set
+
+    var toastMessage by mutableStateOf<String?>(null)
+        private set
+
+    var isNewTodoSheetOpen by mutableStateOf(false)
+        private set
+
+    var presetTodoCategory by mutableStateOf<TodoCategory?>(null)
+        private set
+
+    var todoToDelete by mutableStateOf<TodoItem?>(null)
+        private set
+
+    var isTodayExistsDialogOpen by mutableStateOf(false)
+        private set
+
+    var hasUnreadNotifications by mutableStateOf(true)
+
+    init {
+        loadFromPrefs()
+    }
+
+    fun showToast(msg: String) {
+        toastMessage = msg
+        viewModelScope.launch {
+            delay(2300)
+            if (toastMessage == msg) {
+                toastMessage = null
+            }
+        }
+    }
+
+    fun selectTab(tab: TabId) {
+        activeTab = tab
+    }
+
+    fun changeJournalView(view: JournalViewMode) {
+        journalView = view
+    }
+
+    fun openJournalDetail(entryId: String) {
+        selectedJournalId = entryId
+        journalView = JournalViewMode.DETAIL
+    }
+
+    fun handleJournalFab() {
+        val hasToday = journals.any { it.monthKey == "2026-8" && it.dayNum == 5 }
+        if (hasToday || journalView == JournalViewMode.MONTH || journalView == JournalViewMode.WEEK) {
+            isTodayExistsDialogOpen = true
+        } else {
+            journalView = JournalViewMode.DAY
+        }
+    }
+
+    fun dismissTodayExistsDialog() {
+        isTodayExistsDialogOpen = false
+    }
+
+    fun confirmEnterDayEditor() {
+        isTodayExistsDialogOpen = false
+        journalView = JournalViewMode.DAY
+        activeTab = TabId.JOURNAL
+    }
+
+    fun openNewTodoSheet(category: TodoCategory? = null) {
+        presetTodoCategory = category
+        isNewTodoSheetOpen = true
+    }
+
+    fun closeNewTodoSheet() {
+        isNewTodoSheetOpen = false
+    }
+
+    fun toggleTodo(id: String) {
+        todos = todos.map { item ->
+            if (item.id != id) item
+            else {
+                val next = !item.completed
+                if (next) showToast("已完成待办，很棒！")
+                item.copy(completed = next)
+            }
+        }
+        persist()
+    }
+
+    fun createTodo(title: String, date: String, time: String, category: TodoCategory, notes: String) {
+        val isToday = date == "2026-11-04" || date == "2026-04-18"
+        val isTomorrow = date == "2026-11-05" || date == "2026-04-19"
+        val group = when {
+            isToday -> TodoGroup.TODAY
+            isTomorrow -> TodoGroup.TOMORROW
+            else -> TodoGroup.FUTURE
+        }
+        val newItem = TodoItem(
+            id = "todo-${System.currentTimeMillis()}",
+            title = title,
+            timeRange = if (time.isNotBlank()) "$time 开始" else "全天规划",
+            dateLabel = if (!isToday && !isTomorrow && date.length >= 10) "${date.substring(5, 7)}月${date.substring(8, 10)}日" else null,
+            category = category,
+            priority = TodoPriority.MID,
+            completed = false,
+            group = group,
+            notes = notes.ifBlank { null },
+            showOnHome = group == TodoGroup.TODAY
+        )
+        todos = listOf(newItem) + todos
+        persist()
+        showToast("待办「$title」创建成功！🌿")
+    }
+
+    fun requestDeleteTodo(todo: TodoItem) {
+        todoToDelete = todo
+    }
+
+    fun cancelDeleteTodo() {
+        todoToDelete = null
+    }
+
+    fun confirmDeleteTodo() {
+        val target = todoToDelete ?: return
+        todos = todos.filterNot { it.id == target.id }
+        trashItems = listOf(
+            TrashItem(
+                id = "trash-todo-${System.currentTimeMillis()}",
+                type = TrashType.TODO,
+                title = target.title,
+                daysLeft = 30,
+                originalTodo = target
+            )
+        ) + trashItems
+        todoToDelete = null
+        persist()
+        showToast("待办「${target.title}」已移入 30 天回收站")
+    }
+
+    fun moveTodoUp(id: String) {
+        val idx = todos.indexOfFirst { it.id == id }
+        if (idx <= 0) return
+        val mutable = todos.toMutableList()
+        val item = mutable.removeAt(idx)
+        mutable.add(idx - 1, item)
+        todos = mutable
+        persist()
+        showToast("已调整待办顺序")
+    }
+
+    fun cycleTimelineStatus(nodeId: String) {
+        timelineNodes = timelineNodes.map { node ->
+            if (node.id != nodeId) node
+            else {
+                val next = node.status.next()
+                showToast("${node.title} · 已更新为「${next.label}」")
+                node.copy(status = next)
+            }
+        }
+        persist()
+    }
+
+    fun saveInspiration(content: String, location: String? = null) {
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val title = content.take(14) + if (content.length > 14) "..." else ""
+        val entry = JournalEntry(
+            id = "insp-${System.currentTimeMillis()}",
+            title = title,
+            date = "2026年 11月 4日 星期三",
+            shortDate = "11-04",
+            monthKey = "2026-11",
+            dayNum = 4,
+            weekdayLabel = "今天",
+            time = hhmm,
+            mood = "✨",
+            moodTag = "今日灵感 · 随手记",
+            weatherTag = "☀️ 晴朗 19℃",
+            tags = listOf("灵感随记"),
+            content = content,
+            location = location ?: "日常随记"
+        )
+        journals = listOf(entry) + journals
+        persist()
+        showToast("灵感已存入手账 ✨")
+    }
+
+    fun saveDayEntry(title: String, content: String, moodLabel: String, moodEmoji: String, location: String?) {
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val entry = JournalEntry(
+            id = "day-${System.currentTimeMillis()}",
+            title = title,
+            date = "2026年 8月 5日 星期三",
+            shortDate = "08-05",
+            monthKey = "2026-8",
+            dayNum = 5,
+            weekdayLabel = "周三",
+            time = hhmm,
+            mood = moodEmoji,
+            moodTag = "心情 · $moodLabel",
+            weatherTag = "☀️ 晴朗 28℃",
+            tags = listOf("今日日记", moodLabel),
+            content = content,
+            location = location ?: "书房 · 静心斋"
+        )
+        journals = listOf(entry) + journals
+        draftTitle = ""
+        draftContent = ""
+        journalView = JournalViewMode.WEEK
+        persist()
+        showToast("今日日记已保存！✨")
+    }
+
+    fun updateJournalEntry(id: String, title: String? = null, content: String? = null, tags: List<String>? = null) {
+        journals = journals.map { entry ->
+            if (entry.id != id) entry
+            else entry.copy(
+                title = title ?: entry.title,
+                content = content ?: entry.content,
+                tags = tags ?: entry.tags
+            )
+        }
+        persist()
+    }
+
+    fun deleteJournalEntry(entry: JournalEntry) {
+        journals = journals.filterNot { it.id == entry.id }
+        trashItems = listOf(
+            TrashItem(
+                id = "trash-journal-${System.currentTimeMillis()}",
+                type = TrashType.JOURNAL,
+                title = entry.title,
+                daysLeft = 30,
+                originalJournal = entry
+            )
+        ) + trashItems
+        journalView = JournalViewMode.MONTH
+        persist()
+        showToast("《${entry.title}》已移至 30 天回收站")
+    }
+
+    fun selectChatSession(id: String) {
+        activeChatId = id
+        persist()
+    }
+
+    fun startNewChat() {
+        val id = "chat-${System.currentTimeMillis()}"
+        val session = ChatSession(
+            id = id,
+            title = "新的手账对话",
+            group = "今天",
+            timeLabel = "刚刚",
+            preview = "随时告诉我你今天的想法、心情或待办计划...",
+            messages = listOf(
+                ChatMessage(
+                    id = "welcome-${System.currentTimeMillis()}",
+                    isUser = false,
+                    text = "你好呀！我已经准备好倾听你的想法了。无论是整理今日待办、润色一段心情日记，还是聊聊此刻的思绪，都可以直接告诉我。",
+                    timestampLabel = "刚刚 · 温暖伴侣"
+                )
+            )
+        )
+        chatSessions = listOf(session) + chatSessions
+        activeChatId = id
+        persist()
+        showToast("已开始新的手账对话 ✨")
+    }
+
+    fun renameChatSession(id: String, newTitle: String) {
+        chatSessions = chatSessions.map { if (it.id == id) it.copy(title = newTitle) else it }
+        persist()
+        showToast("对话名称已更新")
+    }
+
+    fun deleteChatSession(id: String) {
+        val remaining = chatSessions.filterNot { it.id == id }
+        if (remaining.isEmpty()) {
+            startNewChat()
+            return
+        }
+        chatSessions = remaining
+        if (activeChatId == id) {
+            activeChatId = remaining.first().id
+        }
+        persist()
+        showToast("对话已删除")
+    }
+
+    fun sendAiMessage(text: String) {
+        val trimmed = text.trim()
+        val session = chatSessions.firstOrNull { it.id == activeChatId } ?: return
+        if (trimmed.isEmpty() || isSendingAi) return
+
+        val userMsg = ChatMessage(
+            id = "user-${System.currentTimeMillis()}",
+            isUser = true,
+            text = trimmed,
+            timestampLabel = "刚刚 · 我"
+        )
+        appendMessageToSession(session.id, userMsg)
+        isSendingAi = true
+
+        viewModelScope.launch {
+            val result = AiChatClient.sendMessage(trimmed, session.messages)
+            isSendingAi = false
+            result.onSuccess { data ->
+                appendMessageToSession(
+                    session.id,
+                    ChatMessage(
+                        id = "ai-${System.currentTimeMillis()}",
+                        isUser = false,
+                        text = data.reply,
+                        timestampLabel = "刚刚 · 温暖伴侣",
+                        todoCard = data.suggestedTodo,
+                        journalCard = data.suggestedJournal
+                    )
+                )
+            }.onFailure { err ->
+                appendMessageToSession(
+                    session.id,
+                    ChatMessage(
+                        id = "err-${System.currentTimeMillis()}",
+                        isUser = false,
+                        text = "连接 AI 服务时遇到了一点状况：${err.message ?: "请检查网络与服务状态"}",
+                        timestampLabel = "刚刚 · 状态提示",
+                        isError = true
+                    )
+                )
+            }
+        }
+    }
+
+    private fun appendMessageToSession(sessionId: String, msg: ChatMessage) {
+        chatSessions = chatSessions.map { s ->
+            if (s.id != sessionId) s
+            else {
+                val nextTitle = if (s.title == "新的手账对话" && msg.isUser) {
+                    msg.text.take(14) + if (msg.text.length > 14) "..." else ""
+                } else s.title
+                s.copy(
+                    title = nextTitle,
+                    timeLabel = "刚刚",
+                    preview = msg.text.take(32) + if (msg.text.length > 32) "..." else "",
+                    messages = s.messages + msg
+                )
+            }
+        }
+        persist()
+    }
+
+    fun saveTodoFromAi(card: ChatCardTodo) {
+        val exists = todos.any { it.title == card.title && !it.completed }
+        if (!exists) {
+            val newTodo = TodoItem(
+                id = "ai-todo-${System.currentTimeMillis()}",
+                title = card.title,
+                timeRange = card.timeSlot,
+                category = card.category,
+                priority = card.priority,
+                completed = false,
+                group = TodoGroup.TODAY,
+                showOnHome = true
+            )
+            todos = listOf(newTodo) + todos
+            persist()
+            showToast("已将「${card.title}」加入今日待办")
+        } else {
+            showToast("正在前往今日待办视图")
+        }
+        activeTab = TabId.PLAN
+    }
+
+    fun saveJournalFromAi(card: ChatCardJournal) {
+        draftTitle = card.title
+        draftContent = card.excerpt
+        draftMood = "宁静专注"
+        journalView = JournalViewMode.DAY
+        activeTab = TabId.JOURNAL
+        showToast("已将随笔草稿导入今日日记编辑器 ✨")
+    }
+
+    fun updateProfile(name: String, handle: String, motto: String) {
+        profile = profile.copy(name = name, handle = handle, motto = motto)
+        persist()
+        showToast("个人资料已更新 ✨")
+    }
+
+    fun restoreTrashItem(id: String) {
+        val target = trashItems.firstOrNull { it.id == id } ?: return
+        when (target.type) {
+            TrashType.JOURNAL -> {
+                target.originalJournal?.let { j ->
+                    if (journals.none { it.id == j.id }) journals = listOf(j) + journals
+                }
+                showToast("已成功恢复 日记《${target.title}》")
+            }
+            TrashType.TODO -> {
+                target.originalTodo?.let { t ->
+                    if (todos.none { it.id == t.id }) todos = listOf(t) + todos
+                }
+                showToast("已成功恢复 待办“${target.title}”")
+            }
+        }
+        trashItems = trashItems.filterNot { it.id == id }
+        persist()
+    }
+
+    fun permanentDeleteTrash(id: String) {
+        trashItems = trashItems.filterNot { it.id == id }
+        persist()
+        showToast("已彻底删除该项")
+    }
+
+    fun clearAllTrash() {
+        trashItems = emptyList()
+        persist()
+        showToast("30天回收站已全部清空")
+    }
+
+    private fun persist() {
+        runCatching {
+            val root = JSONObject().apply {
+                put("profile", JSONObject().apply {
+                    put("name", profile.name)
+                    put("handle", profile.handle)
+                    put("badge", profile.badge)
+                    put("motto", profile.motto)
+                    put("avatarUrl", profile.avatarUrl)
+                    put("streakDays", profile.streakDays)
+                })
+                put("todos", JSONArray().apply {
+                    todos.forEach { t ->
+                        put(JSONObject().apply {
+                            put("id", t.id)
+                            put("title", t.title)
+                            put("timeRange", t.timeRange)
+                            put("dateLabel", t.dateLabel ?: "")
+                            put("category", t.category.name)
+                            put("priority", t.priority.name)
+                            put("completed", t.completed)
+                            put("group", t.group.name)
+                            put("isFeatured", t.isFeatured)
+                            put("showOnHome", t.showOnHome)
+                        })
+                    }
+                })
+            }
+            prefs.edit().putString("state_v1", root.toString()).apply()
+        }
+    }
+
+    private fun loadFromPrefs() {
+        runCatching {
+            val raw = prefs.getString("state_v1", null) ?: return
+            val root = JSONObject(raw)
+            root.optJSONObject("profile")?.let { p ->
+                profile = profile.copy(
+                    name = p.optString("name", profile.name),
+                    handle = p.optString("handle", profile.handle),
+                    motto = p.optString("motto", profile.motto)
+                )
+            }
+            root.optJSONArray("todos")?.let { arr ->
+                val list = mutableListOf<TodoItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    list.add(
+                        TodoItem(
+                            id = o.getString("id"),
+                            title = o.getString("title"),
+                            timeRange = o.getString("timeRange"),
+                            dateLabel = o.optString("dateLabel").ifBlank { null },
+                            category = TodoCategory.valueOf(o.getString("category")),
+                            priority = TodoPriority.valueOf(o.getString("priority")),
+                            completed = o.getBoolean("completed"),
+                            group = TodoGroup.valueOf(o.getString("group")),
+                            isFeatured = o.optBoolean("isFeatured", false),
+                            showOnHome = o.optBoolean("showOnHome", false)
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) todos = list
+            }
+        }
+    }
+}

@@ -1,0 +1,679 @@
+package com.warmpaper.journal.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.warmpaper.journal.model.*
+import com.warmpaper.journal.ui.theme.WarmColors
+
+@Composable
+fun TodoScreen(
+    todos: List<TodoItem>,
+    timelineNodes: List<TimelineNode>,
+    streakDays: Int,
+    onToggleTodo: (String) -> Unit,
+    onRequestDeleteTodo: (TodoItem) -> Unit,
+    onMoveTodoUp: (String) -> Unit,
+    onCycleTimelineStatus: (String) -> Unit,
+    onOpenNewTodoSheet: (TodoCategory?) -> Unit
+) {
+    var viewMode by remember { mutableStateOf(TodoViewMode.HOME) }
+    var filterMode by remember { mutableStateOf(TodoFilterMode.ALL) }
+    var homeDeleteMode by remember { mutableStateOf(false) }
+    var catDeleteMode by remember { mutableStateOf(false) }
+
+    val completedCount = todos.count { it.completed }
+    val unfinishedCount = todos.size - completedCount
+
+    val filteredTodos = remember(todos, filterMode) {
+        when (filterMode) {
+            TodoFilterMode.ALL -> todos
+            TodoFilterMode.ACTIVE -> todos.filter { !it.completed }
+            TodoFilterMode.COMPLETED -> todos.filter { it.completed }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmColors.CanvasCream),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Date & 3-State Segmented Switcher
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column {
+                    Text(
+                        text = "4月18日 · 周四",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1D1C15)
+                    )
+                    Text(
+                        text = "愿今天也是平静专注的一天",
+                        fontSize = 12.sp,
+                        color = Color(0xFF888888)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFEDE4D6),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TodoViewMode.entries.forEach { mode ->
+                            val selected = viewMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) WarmColors.CoffeeMuted else Color.Transparent,
+                                shadowElevation = if (selected) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { viewMode = mode }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) Color.White else Color(0xFF888888)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        when (viewMode) {
+            TodoViewMode.HOME -> {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TodoStatCard(
+                            icon = Icons.Outlined.AssignmentLate,
+                            iconBg = WarmColors.AmberGold.copy(alpha = 0.15f),
+                            iconTint = Color(0xFF785900),
+                            value = unfinishedCount,
+                            label = "待办未完成",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TodoStatCard(
+                            icon = Icons.Outlined.TaskAlt,
+                            iconBg = WarmColors.GreenCheck.copy(alpha = 0.15f),
+                            iconTint = Color(0xFF004816),
+                            value = completedCount,
+                            label = "待办已完成",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TodoStatCard(
+                            icon = Icons.Filled.LocalFireDepartment,
+                            iconBg = WarmColors.AmberSoft,
+                            iconTint = WarmColors.CoffeePrimary,
+                            value = minOf(streakDays, 3),
+                            label = "已坚持天数",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = WarmColors.SurfaceWhite,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "全部待办列表",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF333333)
+                                )
+                                IconButton(
+                                    onClick = { homeDeleteMode = !homeDeleteMode },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (homeDeleteMode) Color(0xFFE53E3E) else Color.Transparent)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = "删除管理",
+                                        tint = if (homeDeleteMode) Color.White else Color(0xFF888888),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    TodoFilterMode.ALL to "全部 (${todos.size})",
+                                    TodoFilterMode.ACTIVE to "进行中 ($unfinishedCount)",
+                                    TodoFilterMode.COMPLETED to "已完成 ($completedCount)"
+                                ).forEach { (mode, label) ->
+                                    val selected = filterMode == mode
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) WarmColors.CoffeePrimary else WarmColors.SurfaceBright,
+                                        modifier = Modifier.clickable { filterMode = mode }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) Color.White else Color(0xFF888888),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+
+                            val todayList = filteredTodos.filter { it.group == TodoGroup.TODAY }
+                            val tomorrowList = filteredTodos.filter { it.group == TodoGroup.TOMORROW }
+                            val futureList = filteredTodos.filter { it.group == TodoGroup.FUTURE }
+
+                            if (todayList.isNotEmpty()) {
+                                TodoGroupSection(
+                                    dotColor = WarmColors.CoffeePrimary,
+                                    title = "今天 · 4月18日",
+                                    items = todayList,
+                                    deleteMode = homeDeleteMode,
+                                    onToggle = onToggleTodo,
+                                    onDelete = onRequestDeleteTodo,
+                                    onMoveUp = onMoveTodoUp
+                                )
+                            }
+                            if (tomorrowList.isNotEmpty()) {
+                                TodoGroupSection(
+                                    dotColor = Color(0xFF785900),
+                                    title = "明天 · 4月19日",
+                                    items = tomorrowList,
+                                    deleteMode = homeDeleteMode,
+                                    onToggle = onToggleTodo,
+                                    onDelete = onRequestDeleteTodo,
+                                    onMoveUp = onMoveTodoUp
+                                )
+                            }
+                            if (futureList.isNotEmpty()) {
+                                TodoGroupSection(
+                                    dotColor = WarmColors.OutlineVariant,
+                                    title = "本周后续及未来",
+                                    items = futureList,
+                                    deleteMode = homeDeleteMode,
+                                    onToggle = onToggleTodo,
+                                    onDelete = onRequestDeleteTodo,
+                                    onMoveUp = onMoveTodoUp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            TodoViewMode.TIMELINE -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = WarmColors.SurfaceWhite,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "今日待办时间轴",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF333333)
+                                )
+                                Text(
+                                    text = "08:00 - 22:00",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF888888)
+                                )
+                            }
+                            HorizontalDivider(color = WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+
+                            timelineNodes.forEach { node ->
+                                TimelineNodeRow(
+                                    node = node,
+                                    onCycleStatus = { onCycleTimelineStatus(node.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            TodoViewMode.CATEGORY -> {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(TodoCategory.STUDY, TodoCategory.LIFE, TodoCategory.WORK, TodoCategory.OTHER).forEach { cat ->
+                            val catTasks = todos.filter { it.category == cat }
+                            if (catTasks.isNotEmpty() || cat == TodoCategory.STUDY || cat == TodoCategory.LIFE) {
+                                CategoryCard(
+                                    category = cat,
+                                    tasks = catTasks,
+                                    deleteMode = catDeleteMode,
+                                    onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
+                                    onAddCategoryTodo = { onOpenNewTodoSheet(cat) },
+                                    onToggleTodo = onToggleTodo,
+                                    onDeleteTodo = onRequestDeleteTodo
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun TodoStatCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    value: Int,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = WarmColors.SurfaceWhite,
+        shadowElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(17.dp))
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(text = "$value", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D1C15))
+            Text(text = label, fontSize = 11.sp, color = Color(0xFF888888))
+        }
+    }
+}
+
+@Composable
+private fun TodoGroupSection(
+    dotColor: Color,
+    title: String,
+    items: List<TodoItem>,
+    deleteMode: Boolean,
+    onToggle: (String) -> Unit,
+    onDelete: (TodoItem) -> Unit,
+    onMoveUp: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+            Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
+            Text(text = "(${items.size}项)", fontSize = 11.sp, color = Color(0xFF888888))
+        }
+
+        items.forEach { task ->
+            val bg = when {
+                task.isFeatured && !task.completed -> WarmColors.AmberGold.copy(alpha = 0.12f)
+                task.completed -> WarmColors.SurfaceBright.copy(alpha = 0.5f)
+                else -> WarmColors.SurfaceBright
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = bg,
+                border = if (task.isFeatured && !task.completed) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF2DE92)) else null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable { onToggle(task.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (task.completed) Color(0xFF51CF66) else Color(0xFF81756B),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.title,
+                                fontSize = 14.sp,
+                                fontWeight = if (task.isFeatured) FontWeight.Bold else FontWeight.Medium,
+                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
+                                textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${task.dateLabel ?: task.timeRange} · ${task.category.label}",
+                                fontSize = 11.sp,
+                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
+                            )
+                        }
+                    }
+
+                    if (deleteMode) {
+                        IconButton(
+                            onClick = { onDelete(task) },
+                            modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "删除",
+                                tint = WarmColors.ErrorRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else if (!task.completed) {
+                        IconButton(
+                            onClick = { onMoveUp(task.id) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DragHandle,
+                                contentDescription = "上移",
+                                tint = WarmColors.OutlineVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineNodeRow(node: TimelineNode, onCycleStatus: () -> Unit) {
+    val cardColor = when (node.theme) {
+        TimelineTheme.YELLOW -> Color(0xFFFFF4C7)
+        TimelineTheme.GREEN -> Color(0xFFE7F8E8)
+        TimelineTheme.CYAN -> Color(0xFFD8F3FE)
+        TimelineTheme.MINT_BLUE -> Color(0xFFEDF9EE)
+        TimelineTheme.PURPLE -> Color(0xFFF3EEFE)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.weight(1f).padding(end = 12.dp), contentAlignment = Alignment.CenterEnd) {
+            if (node.isRightSide) {
+                Text(text = node.timeLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF333333))
+            } else {
+                TimelineCard(node = node, bg = cardColor, onCycleStatus = onCycleStatus)
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        node.status == TodoStatus.COMPLETED -> WarmColors.GreenCheck
+                        node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING -> Color(0xFFE53E3E)
+                        else -> Color.White
+                    }
+                )
+                .border(
+                    width = 2.dp,
+                    color = if (node.status == TodoStatus.COMPLETED) WarmColors.GreenCheck else Color(0xFFB0B0B0),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (node.status == TodoStatus.COMPLETED) {
+                Icon(imageVector = Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+            } else if (node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING) {
+                Icon(imageVector = Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+            if (node.isRightSide) {
+                TimelineCard(node = node, bg = cardColor, onCycleStatus = onCycleStatus)
+            } else {
+                Text(text = node.timeLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF333333))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineCard(node: TimelineNode, bg: Color, onCycleStatus: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        shadowElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(text = node.rangeLabel, fontSize = 11.sp, color = Color(0xFF5F564F))
+            Text(text = node.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF262320))
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.clickable { onCycleStatus() }
+            ) {
+                Text(
+                    text = node.status.label,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = WarmColors.CoffeePrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryCard(
+    category: TodoCategory,
+    tasks: List<TodoItem>,
+    deleteMode: Boolean,
+    onToggleDeleteMode: () -> Unit,
+    onAddCategoryTodo: () -> Unit,
+    onToggleTodo: (String) -> Unit,
+    onDeleteTodo: (TodoItem) -> Unit
+) {
+    val (badgeBg, badgeText) = when (category) {
+        TodoCategory.STUDY -> Color(0xFFE3F2FD) to Color(0xFF1976D2)
+        TodoCategory.LIFE -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
+        TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
+        TodoCategory.OTHER -> WarmColors.AmberSoft.copy(alpha = 0.45f) to WarmColors.CoffeePrimary
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = WarmColors.SurfaceWhite,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = badgeBg) {
+                        Text(
+                            text = category.label,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeText,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                    Text(text = "${tasks.size} 项待办", fontSize = 11.sp, color = Color(0xFF888888))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconButton(
+                        onClick = onToggleDeleteMode,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(if (deleteMode) Color(0xFFE53E3E) else Color.Transparent)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "删除管理",
+                            tint = if (deleteMode) Color.White else Color(0xFF888888),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onAddCategoryTodo,
+                        modifier = Modifier.size(32.dp).clip(CircleShape).background(badgeBg)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "添加${category.label}待办",
+                            tint = badgeText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+
+            tasks.forEach { task ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = WarmColors.SurfaceBright,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(22.dp).clickable { onToggleTodo(task.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (task.completed) WarmColors.GreenCheck else Color(0xFF81756B),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = task.dateLabel ?: task.timeRange,
+                                fontSize = 12.sp,
+                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
+                            )
+                            Text(
+                                text = task.title,
+                                fontSize = 14.sp,
+                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
+                                textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (deleteMode) {
+                            IconButton(
+                                onClick = { onDeleteTodo(task) },
+                                modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "删除",
+                                    tint = WarmColors.ErrorRed,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
