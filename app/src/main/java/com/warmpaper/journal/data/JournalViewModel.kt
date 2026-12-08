@@ -53,6 +53,8 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     var draftTitle by mutableStateOf("")
     var draftContent by mutableStateOf("")
     var draftMood by mutableStateOf("宁静专注")
+    var draftPhotoUrl by mutableStateOf<String?>(null)
+    var draftLocation by mutableStateOf<String?>(null)
 
     var isSendingAi by mutableStateOf(false)
         private set
@@ -214,9 +216,10 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         persist()
     }
 
-    fun saveInspiration(content: String, location: String? = null) {
+    fun saveInspiration(content: String, photoUrl: String? = null, location: String? = null) {
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val title = content.take(14) + if (content.length > 14) "..." else ""
+        val effectiveContent = content.ifBlank { "此刻的灵感定格" }
+        val title = effectiveContent.take(14) + if (effectiveContent.length > 14) "..." else ""
         val entry = JournalEntry(
             id = "insp-${System.currentTimeMillis()}",
             title = title,
@@ -230,47 +233,156 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
             moodTag = "今日灵感 · 随手记",
             weatherTag = "☀️ 晴朗 19℃",
             tags = listOf("灵感随记"),
-            content = content,
-            location = location ?: "日常随记"
+            content = effectiveContent,
+            location = location ?: "日常随记",
+            photoUrl = photoUrl,
+            photoCaption = if (photoUrl != null) "今日灵感随手拍" else null,
+            photoMeta = if (photoUrl != null) "本地相册上传" else null,
+            photoCount = if (photoUrl != null) 1 else 0
         )
         journals = listOf(entry) + journals
         persist()
         showToast("灵感已存入手账 ✨")
     }
 
-    fun saveDayEntry(title: String, content: String, moodLabel: String, moodEmoji: String, location: String?) {
+    fun saveDayDraft(
+        title: String,
+        content: String,
+        moodLabel: String,
+        moodEmoji: String,
+        photoUrl: String?,
+        location: String?
+    ) {
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val entry = JournalEntry(
-            id = "day-${System.currentTimeMillis()}",
-            title = title,
-            date = "2026年 8月 5日 星期三",
-            shortDate = "08-05",
-            monthKey = "2026-8",
-            dayNum = 5,
-            weekdayLabel = "周三",
-            time = hhmm,
-            mood = moodEmoji,
-            moodTag = "心情 · $moodLabel",
-            weatherTag = "☀️ 晴朗 28℃",
-            tags = listOf("今日日记", moodLabel),
-            content = content,
-            location = location ?: "书房 · 静心斋"
-        )
-        journals = listOf(entry) + journals
+        val finalTitle = title.ifBlank { "8月5日 温暖手账" }
+        val finalContent = content.ifBlank { "今日安静地度过了充实的一天，感谢自己留下的这一刻文字。" }
+        val existing = journals.firstOrNull { it.monthKey == "2026-8" && it.dayNum == 5 }
+        journals = if (existing != null) {
+            journals.map { item ->
+                if (item.id != existing.id) item
+                else item.copy(
+                    title = finalTitle,
+                    content = finalContent,
+                    time = hhmm,
+                    mood = moodEmoji,
+                    moodTag = "心情 · $moodLabel",
+                    tags = listOf("今日日记", moodLabel),
+                    location = location ?: item.location,
+                    photoUrl = photoUrl,
+                    photoCaption = if (photoUrl != null) "8月5日 个人手账配图" else null,
+                    photoMeta = if (photoUrl != null) "本地相册上传" else null,
+                    photoCount = if (photoUrl != null) 1 else 0
+                )
+            }
+        } else {
+            val entry = JournalEntry(
+                id = "day-${System.currentTimeMillis()}",
+                title = finalTitle,
+                date = "2026年 8月 5日 星期三",
+                shortDate = "08-05",
+                monthKey = "2026-8",
+                dayNum = 5,
+                weekdayLabel = "今天",
+                time = hhmm,
+                mood = moodEmoji,
+                moodTag = "心情 · $moodLabel",
+                weatherTag = "☀️ 晴朗 28℃",
+                tags = listOf("今日日记", moodLabel),
+                content = finalContent,
+                location = location ?: "书房 · 静心斋",
+                photoUrl = photoUrl,
+                photoCaption = if (photoUrl != null) "8月5日 个人手账配图" else null,
+                photoMeta = if (photoUrl != null) "本地相册上传" else null,
+                photoCount = if (photoUrl != null) 1 else 0
+            )
+            listOf(entry) + journals
+        }
+        persist()
+        showToast("今日日记已保存 ✨")
+    }
+
+    fun saveDayEntry(
+        title: String,
+        content: String,
+        moodLabel: String,
+        moodEmoji: String,
+        photoUrl: String?,
+        location: String?
+    ) {
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val finalTitle = title.ifBlank { "8月5日 温暖手账" }
+        val finalContent = content.ifBlank { "今日安静地度过了充实的一天，感谢自己留下的这一刻文字。" }
+        val existing = journals.firstOrNull { it.monthKey == "2026-8" && it.dayNum == 5 }
+        journals = if (existing != null) {
+            journals.map { item ->
+                if (item.id != existing.id) item
+                else item.copy(
+                    title = finalTitle,
+                    content = finalContent,
+                    time = hhmm,
+                    mood = moodEmoji,
+                    moodTag = "心情 · $moodLabel",
+                    tags = listOf("今日日记", moodLabel),
+                    location = location ?: item.location,
+                    photoUrl = photoUrl,
+                    photoCaption = if (photoUrl != null) "8月5日 个人手账配图" else null,
+                    photoMeta = if (photoUrl != null) "本地相册上传" else null,
+                    photoCount = if (photoUrl != null) 1 else 0
+                )
+            }
+        } else {
+            val entry = JournalEntry(
+                id = "day-${System.currentTimeMillis()}",
+                title = finalTitle,
+                date = "2026年 8月 5日 星期三",
+                shortDate = "08-05",
+                monthKey = "2026-8",
+                dayNum = 5,
+                weekdayLabel = "今天",
+                time = hhmm,
+                mood = moodEmoji,
+                moodTag = "心情 · $moodLabel",
+                weatherTag = "☀️ 晴朗 28℃",
+                tags = listOf("今日日记", moodLabel),
+                content = finalContent,
+                location = location ?: "书房 · 静心斋",
+                photoUrl = photoUrl,
+                photoCaption = if (photoUrl != null) "8月5日 个人手账配图" else null,
+                photoMeta = if (photoUrl != null) "本地相册上传" else null,
+                photoCount = if (photoUrl != null) 1 else 0
+            )
+            listOf(entry) + journals
+        }
         draftTitle = ""
         draftContent = ""
+        draftPhotoUrl = null
+        draftLocation = null
         journalView = JournalViewMode.WEEK
         persist()
         showToast("今日日记已保存！✨")
     }
 
-    fun updateJournalEntry(id: String, title: String? = null, content: String? = null, tags: List<String>? = null) {
+    fun updateJournalEntry(
+        id: String,
+        title: String? = null,
+        content: String? = null,
+        tags: List<String>? = null,
+        photoUrl: String? = null,
+        clearPhoto: Boolean = false,
+        photoCaption: String? = null,
+        photoMeta: String? = null,
+        photoCount: Int? = null
+    ) {
         journals = journals.map { entry ->
             if (entry.id != id) entry
             else entry.copy(
                 title = title ?: entry.title,
                 content = content ?: entry.content,
-                tags = tags ?: entry.tags
+                tags = tags ?: entry.tags,
+                photoUrl = if (clearPhoto) null else (photoUrl ?: entry.photoUrl),
+                photoCaption = if (clearPhoto) null else (photoCaption ?: entry.photoCaption),
+                photoMeta = if (clearPhoto) null else (photoMeta ?: entry.photoMeta),
+                photoCount = if (clearPhoto) 0 else (photoCount ?: entry.photoCount)
             )
         }
         persist()
@@ -498,6 +610,30 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                         })
                     }
                 })
+                put("journals", JSONArray().apply {
+                    journals.forEach { j ->
+                        put(JSONObject().apply {
+                            put("id", j.id)
+                            put("title", j.title)
+                            put("date", j.date)
+                            put("shortDate", j.shortDate)
+                            put("monthKey", j.monthKey)
+                            put("dayNum", j.dayNum ?: -1)
+                            put("weekdayLabel", j.weekdayLabel ?: "")
+                            put("time", j.time)
+                            put("mood", j.mood)
+                            put("moodTag", j.moodTag)
+                            put("weatherTag", j.weatherTag)
+                            put("tags", JSONArray(j.tags))
+                            put("content", j.content)
+                            put("location", j.location)
+                            put("photoUrl", j.photoUrl ?: "")
+                            put("photoCaption", j.photoCaption ?: "")
+                            put("photoMeta", j.photoMeta ?: "")
+                            put("photoCount", j.photoCount)
+                        })
+                    }
+                })
             }
             prefs.edit().putString("state_v1", root.toString()).apply()
         }
@@ -534,6 +670,43 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 if (list.isNotEmpty()) todos = list
+            }
+            root.optJSONArray("journals")?.let { arr ->
+                val list = mutableListOf<JournalEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val tagsArr = o.optJSONArray("tags")
+                    val tagsList = mutableListOf<String>()
+                    if (tagsArr != null) {
+                        for (tIdx in 0 until tagsArr.length()) {
+                            tagsList.add(tagsArr.getString(tIdx))
+                        }
+                    }
+                    val rawDayNum = o.optInt("dayNum", -1)
+                    list.add(
+                        JournalEntry(
+                            id = o.getString("id"),
+                            title = o.getString("title"),
+                            date = o.getString("date"),
+                            shortDate = o.getString("shortDate"),
+                            monthKey = o.getString("monthKey"),
+                            dayNum = if (rawDayNum > 0) rawDayNum else null,
+                            weekdayLabel = o.optString("weekdayLabel").ifBlank { null },
+                            time = o.getString("time"),
+                            mood = o.getString("mood"),
+                            moodTag = o.getString("moodTag"),
+                            weatherTag = o.getString("weatherTag"),
+                            tags = tagsList,
+                            content = o.getString("content"),
+                            location = o.getString("location"),
+                            photoUrl = o.optString("photoUrl").ifBlank { null },
+                            photoCaption = o.optString("photoCaption").ifBlank { null },
+                            photoMeta = o.optString("photoMeta").ifBlank { null },
+                            photoCount = o.optInt("photoCount", 0)
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) journals = list
             }
         }
     }

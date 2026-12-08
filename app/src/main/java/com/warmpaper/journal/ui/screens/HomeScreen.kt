@@ -1,5 +1,10 @@
 package com.warmpaper.journal.ui.screens
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -19,9 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,11 +50,28 @@ fun HomeScreen(
     todos: List<TodoItem>,
     onToggleTodo: (String) -> Unit,
     onNavigateToPlan: () -> Unit,
-    onSaveInspiration: (String, String?) -> Unit,
+    onSaveInspiration: (String, String?, String?) -> Unit,
     onShowToast: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var inspirationText by remember { mutableStateOf("") }
+    var inspirationPhotoUrl by remember { mutableStateOf<String?>(null) }
     var locationTag by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            inspirationPhotoUrl = uri.toString()
+            onShowToast("已添加灵感配图 📷")
+        }
+    }
 
     val completedCount = todos.count { it.completed }
     val remainingCount = todos.size - completedCount
@@ -337,48 +363,104 @@ fun HomeScreen(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = inspirationText,
-                        onValueChange = { inspirationText = it },
-                        placeholder = {
-                            Text(
-                                text = "“每一笔记录，都是与时间订下的安静契约。”写下此刻的想法...",
-                                fontSize = 13.sp,
-                                color = WarmColors.TextPlaceholder
-                            )
-                        },
-                        minLines = 3,
+                    Surface(
                         shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = WarmColors.CanvasCream.copy(alpha = 0.7f),
-                            unfocusedContainerColor = WarmColors.CanvasCream.copy(alpha = 0.7f),
-                            focusedBorderColor = WarmColors.CoffeePrimary.copy(alpha = 0.4f),
-                            unfocusedBorderColor = WarmColors.CoffeePrimary.copy(alpha = 0.12f)
-                        ),
+                        color = WarmColors.CanvasCream.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
                         modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (locationTag != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = WarmColors.SurfaceContainerLow
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 98.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = null,
-                                    tint = WarmColors.CoffeePrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            if (inspirationText.isEmpty()) {
                                 Text(
-                                    text = locationTag ?: "",
-                                    fontSize = 11.sp,
-                                    color = WarmColors.CoffeePrimary
+                                    text = "“每一笔记录，都是与时间订下的安静契约。”写下此刻的想法...",
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 21.sp,
+                                    color = WarmColors.TextPlaceholder
                                 )
+                            }
+                            BasicTextField(
+                                value = inspirationText,
+                                onValueChange = { inspirationText = it },
+                                textStyle = TextStyle(
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 21.sp,
+                                    color = WarmColors.TextMain
+                                ),
+                                cursorBrush = SolidColor(WarmColors.CoffeePrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    if (inspirationPhotoUrl != null || locationTag != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (inspirationPhotoUrl != null) {
+                                Box(modifier = Modifier.size(68.dp)) {
+                                    AsyncImage(
+                                        model = inspirationPhotoUrl,
+                                        contentDescription = "灵感配图",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(
+                                                1.dp,
+                                                WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.58f))
+                                            .clickable { inspirationPhotoUrl = null },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "移除图片",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (locationTag != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = WarmColors.SurfaceContainerLow
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.LocationOn,
+                                            contentDescription = null,
+                                            tint = WarmColors.CoffeePrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = locationTag.orEmpty(),
+                                            fontSize = 11.sp,
+                                            color = WarmColors.CoffeePrimary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -391,7 +473,38 @@ fun HomeScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 shape = CircleShape,
+                                color = if (inspirationPhotoUrl != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
+                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
+                                modifier = Modifier.clickable {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AddPhotoAlternate,
+                                        contentDescription = null,
+                                        tint = WarmColors.CoffeePrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "添加图片",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WarmColors.CoffeePrimary
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
                                 color = if (locationTag != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
+                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
                                 modifier = Modifier.clickable {
                                     locationTag = if (locationTag == null) "梧桐路 · 浅野咖啡" else null
                                     onShowToast(
@@ -423,11 +536,16 @@ fun HomeScreen(
 
                         Button(
                             onClick = {
-                                if (inspirationText.isBlank()) {
+                                if (inspirationText.isBlank() && inspirationPhotoUrl == null) {
                                     onShowToast("已记录此刻的心情 ✨")
                                 } else {
-                                    onSaveInspiration(inspirationText.trim(), locationTag)
+                                    onSaveInspiration(
+                                        inspirationText.trim(),
+                                        inspirationPhotoUrl,
+                                        locationTag
+                                    )
                                     inspirationText = ""
+                                    inspirationPhotoUrl = null
                                     locationTag = null
                                 }
                             },

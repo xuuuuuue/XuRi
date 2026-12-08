@@ -180,6 +180,8 @@ fun MainScreen(viewModel: JournalViewModel) {
                         draftTitle = viewModel.draftTitle,
                         draftContent = viewModel.draftContent,
                         draftMood = viewModel.draftMood,
+                        draftPhotoUrl = viewModel.draftPhotoUrl,
+                        draftLocation = viewModel.draftLocation,
                         onChangeView = viewModel::changeJournalView,
                         onOpenDetail = viewModel::openJournalDetail,
                         onUpdateDraft = { title, content, mood ->
@@ -187,6 +189,9 @@ fun MainScreen(viewModel: JournalViewModel) {
                             if (content != null) viewModel.draftContent = content
                             if (mood != null) viewModel.draftMood = mood
                         },
+                        onUpdateDraftPhoto = { viewModel.draftPhotoUrl = it },
+                        onUpdateDraftLocation = { viewModel.draftLocation = it },
+                        onSaveDayDraft = viewModel::saveDayDraft,
                         onSaveDayEntry = viewModel::saveDayEntry,
                         onUpdateEntry = viewModel::updateJournalEntry,
                         onDeleteEntry = viewModel::deleteJournalEntry,
