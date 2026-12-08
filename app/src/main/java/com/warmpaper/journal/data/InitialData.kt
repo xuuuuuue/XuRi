@@ -4,16 +4,16 @@ import com.warmpaper.journal.model.*
 
 object InitialData {
     const val AVATAR_HOME_URL =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuAhlobYpq4HNnTURFtIeUskjxRtcsQktaN2pu8WRpXsumcXt_RbFmKqAofTvxAAaXPa5IMWtfCefIG9WfmJKuBDt-iR8lq0ShWepdUnIDf8ZEdqcWYeNiXPbP9V7rAMN3DJj583kkSI5n6w1PVLsJN2kiugcy6ltNMeYBX0Xszwt6HUfMsk3k9xIlkWzwqR7_uUOlSp8g7ksW5hi147bGgc9L_rUnDt-It83Ra7J2AO"
+        "https://images.unsplash.com/photo-1685608626291-820fce4508aa?auto=format&fit=crop&w=400&q=80"
 
     const val AVATAR_PROFILE_URL =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuCqKra6_6BStYnUU5_Ia0OYFBjFt6e352A4aDincf47bqsgun2ryqPDXJR08fQTvHGfz3ENSAnfQkiwAqAyQfTid1Q4vmlH4aQ4EAGaUD-C6-exfsq9pYxU80ZbUAUhxqHFlT1MKLGEDUdgZKnvwGxiMHppJ6OrY9Sea7fBPab5brVXUq8JZu3ZjD-uBvIx2yoHzjJewKml61s1_Wkn-idwJpFZKEcjf4y1yi8WiJd7"
+        "https://plus.unsplash.com/premium_photo-1664033881726-76bc866ef264?auto=format&fit=crop&w=400&q=80"
 
     const val JOURNAL_WEEK_PHOTO_URL =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuAjcdb0heVRv7e-yvrnBNEDslx_hBrKmy4bHv6YdSCLx44gbLCXRu-PmKOxzE90Ckxmk3u8wCHXi5l6EVCeXH9oQ3Ne1wal-uGHSJBv20ZXEoiaZh7CogsPRfs4d2QqKoWAqd0oIuOuviJ_HsEWBnn4gbnK65MNUek_kz5q2F4O-R36Bx1-DHgozlWRBa8Mo3ztc6oqqxdW6b-CL6mYVYkSEEjXgsjzumgxhru8cLDR"
+        "https://images.unsplash.com/photo-1643148636637-58b3eb95cdad?auto=format&fit=crop&w=800&q=80"
 
     const val JOURNAL_DETAIL_PHOTO_URL =
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuDenJKoO8zrpe8yDmzoA_EHthHvoGYDL1ZYG4qE2gBCnziUEGXolC_0dKva2DcCIyKzlM7LWMq_92SFLNQwHId5DIX65GVjGEbj-_vJInaBS4Zh3TQtff9aa0PDpWXYt5VqpuNHcNUFcnCD2yZ7iLfLnjqVvEbWTcf3LQOGjrVOv9_qQIzACs01MyPsknhi074tUzGynDpPrIXn12E2POB6XlMwkKyoPJ79YK9VvnN2"
+        "https://images.unsplash.com/photo-1743385779202-0ab769250aab?auto=format&fit=crop&w=800&q=80"
 
     val INITIAL_PROFILE = UserProfile(
         name = "林知夏 / Echo",
