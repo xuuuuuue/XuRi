@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <!-- White rounded square card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,0 L76,0 A24,24 0 0,1 100,24 L100,76 A24,24 0 0,1 76,100 L24,100 A24,24 0 0,1 0,76 L0,24 A24,24 0 0,1 24,0 Z" />
+
+    <!-- 8 rounded sun rays -->
+    <path
+        android:pathData="M50,14.5 L50,21.5 M50,78.5 L50,85.5 M14.5,50 L21.5,50 M78.5,50 L85.5,50 M24.90,24.90 L29.85,29.85 M75.10,24.90 L70.15,29.85 M75.10,75.10 L70.15,70.15 M24.90,75.10 L29.85,70.15"
+        android:strokeWidth="4.4"
+        android:strokeColor="#FFC700"
+        android:strokeLineCap="round" />
+
+    <!-- Warm golden sun body -->
+    <path
+        android:fillColor="#FFC700"
+        android:pathData="M50,29 A21,21 0 1,0 50,71 A21,21 0 1,0 50,29 Z" />
+
+    <!-- Two vertical capsule eyes -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41.7,45.2 A3.0,3.0 0 0,1 47.7,45.2 L47.7,54.8 A3.0,3.0 0 0,1 41.7,54.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.3,45.2 A3.0,3.0 0 0,1 58.3,45.2 L58.3,54.8 A3.0,3.0 0 0,1 52.3,54.8 Z" />
+
+</vector>

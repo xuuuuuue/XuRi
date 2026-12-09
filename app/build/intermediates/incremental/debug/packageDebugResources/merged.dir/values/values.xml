@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">日常手账</string>
+    <string name="app_name">序日</string>
     <style name="Theme.WarmPaperJournal" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">#FDF8EC</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
