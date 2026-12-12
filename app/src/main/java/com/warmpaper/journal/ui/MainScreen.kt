@@ -3,6 +3,7 @@ package com.warmpaper.journal.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,9 +20,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.warmpaper.journal.R
 import com.warmpaper.journal.data.JournalViewModel
 import com.warmpaper.journal.model.*
 import com.warmpaper.journal.ui.screens.*
@@ -51,12 +54,25 @@ fun MainScreen(viewModel: JournalViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = activeTab.title,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = WarmColors.Primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_app_logo),
+                                contentDescription = "日常手账 Logo",
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .shadow(2.dp, RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Text(
+                                text = activeTab.title,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WarmColors.Primary
+                            )
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -122,6 +138,7 @@ fun MainScreen(viewModel: JournalViewModel) {
                         if (activeTab == TabId.HOME && isFabMenuOpen) {
                             FabActionPill(label = "写日记", icon = Icons.Outlined.EditNote) {
                                 isFabMenuOpen = false
+                                viewModel.isDayEditing = true
                                 viewModel.changeJournalView(JournalViewMode.DAY)
                                 viewModel.selectTab(TabId.JOURNAL)
                             }
@@ -167,9 +184,17 @@ fun MainScreen(viewModel: JournalViewModel) {
                     TabId.HOME -> HomeScreen(
                         profile = viewModel.profile,
                         todos = viewModel.todos,
+                        inspirationText = viewModel.homeInspirationText,
+                        inspirationPhotoUrl = viewModel.homeInspirationPhotoUrl,
+                        inspirationLocation = viewModel.homeInspirationLocation,
+                        isInspirationSaved = viewModel.homeInspirationSaved,
                         onToggleTodo = viewModel::toggleTodo,
                         onNavigateToPlan = { viewModel.selectTab(TabId.PLAN) },
-                        onSaveInspiration = viewModel::saveInspiration,
+                        onUpdateInspirationText = viewModel::updateHomeInspirationText,
+                        onUpdateInspirationPhoto = viewModel::updateHomeInspirationPhoto,
+                        onUpdateInspirationLocation = viewModel::updateHomeInspirationLocation,
+                        onSaveInspirationDraft = viewModel::saveHomeInspirationDraft,
+                        onTransferToJournal = viewModel::transferInspirationToJournal,
                         onShowToast = viewModel::showToast
                     )
 
@@ -182,8 +207,13 @@ fun MainScreen(viewModel: JournalViewModel) {
                         draftMood = viewModel.draftMood,
                         draftPhotoUrl = viewModel.draftPhotoUrl,
                         draftLocation = viewModel.draftLocation,
+                        isDayEditing = viewModel.isDayEditing,
                         onChangeView = viewModel::changeJournalView,
                         onOpenDetail = viewModel::openJournalDetail,
+                        onToggleDayEditing = {
+                            val it = false
+                            viewModel.isDayEditing = it
+                        },
                         onUpdateDraft = { title, content, mood ->
                             if (title != null) viewModel.draftTitle = title
                             if (content != null) viewModel.draftContent = content

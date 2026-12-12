@@ -55,6 +55,16 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     var draftMood by mutableStateOf("宁静专注")
     var draftPhotoUrl by mutableStateOf<String?>(null)
     var draftLocation by mutableStateOf<String?>(null)
+    var isDayEditing by mutableStateOf(true)
+
+    var homeInspirationText by mutableStateOf("")
+        private set
+    var homeInspirationPhotoUrl by mutableStateOf<String?>(null)
+        private set
+    var homeInspirationLocation by mutableStateOf<String?>(null)
+        private set
+    var homeInspirationSaved by mutableStateOf(false)
+        private set
 
     var isSendingAi by mutableStateOf(false)
         private set
@@ -118,6 +128,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
 
     fun confirmEnterDayEditor() {
         isTodayExistsDialogOpen = false
+        isDayEditing = true
         journalView = JournalViewMode.DAY
         activeTab = TabId.JOURNAL
     }
@@ -216,33 +227,76 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         persist()
     }
 
-    fun saveInspiration(content: String, photoUrl: String? = null, location: String? = null) {
-        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val effectiveContent = content.ifBlank { "此刻的灵感定格" }
-        val title = effectiveContent.take(14) + if (effectiveContent.length > 14) "..." else ""
-        val entry = JournalEntry(
-            id = "insp-${System.currentTimeMillis()}",
-            title = title,
-            date = "2026年 11月 4日 星期三",
-            shortDate = "11-04",
-            monthKey = "2026-11",
-            dayNum = 4,
-            weekdayLabel = "今天",
-            time = hhmm,
-            mood = "✨",
-            moodTag = "今日灵感 · 随手记",
-            weatherTag = "☀️ 晴朗 19℃",
-            tags = listOf("灵感随记"),
-            content = effectiveContent,
-            location = location ?: "日常随记",
-            photoUrl = photoUrl,
-            photoCaption = if (photoUrl != null) "今日灵感随手拍" else null,
-            photoMeta = if (photoUrl != null) "本地相册上传" else null,
-            photoCount = if (photoUrl != null) 1 else 0
-        )
-        journals = listOf(entry) + journals
+    fun updateHomeInspirationText(text: String) {
+        homeInspirationText = text
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
+    }
+
+    fun updateHomeInspirationPhoto(photoUrl: String?) {
+        homeInspirationPhotoUrl = photoUrl
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
         persist()
-        showToast("灵感已存入手账 ✨")
+    }
+
+    fun updateHomeInspirationLocation(location: String?) {
+        homeInspirationLocation = location
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
+        persist()
+    }
+
+    fun saveHomeInspirationDraft() {
+        val hasInput = homeInspirationText.isNotBlank() ||
+                homeInspirationPhotoUrl != null ||
+                homeInspirationLocation != null
+        if (!hasInput) {
+            showToast("请先输入灵感内容或添加图片、定位再暂存 ✍️")
+            return
+        }
+        homeInspirationSaved = true
+        persist()
+        showToast("已暂存在首页，点击「写入日记」可继续编辑 ✨")
+    }
+
+    fun transferInspirationToJournal() {
+        val trimmedContent = homeInspirationText.trim()
+        val hasAnyInput = trimmedContent.isNotEmpty() ||
+                homeInspirationPhotoUrl != null ||
+                homeInspirationLocation != null
+
+        if (trimmedContent.isNotEmpty()) {
+            draftContent = when {
+                draftContent.isBlank() -> trimmedContent
+                draftContent.trim() == trimmedContent -> draftContent
+                else -> "${draftContent.trimEnd()}\n$trimmedContent"
+            }
+        }
+        if (homeInspirationPhotoUrl != null) {
+            draftPhotoUrl = homeInspirationPhotoUrl
+        }
+        if (homeInspirationLocation != null) {
+            draftLocation = homeInspirationLocation
+        }
+
+        isDayEditing = true
+        journalView = JournalViewMode.DAY
+        activeTab = TabId.JOURNAL
+
+        if (hasAnyInput) {
+            homeInspirationText = ""
+            homeInspirationPhotoUrl = null
+            homeInspirationLocation = null
+            homeInspirationSaved = false
+            persist()
+            showToast("已将首页灵感导入今日日记编辑页 ✨")
+        } else {
+            showToast("已进入今日日记编辑页 ✍️")
+        }
     }
 
     fun saveDayDraft(
@@ -540,6 +594,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         draftTitle = card.title
         draftContent = card.excerpt
         draftMood = "宁静专注"
+        isDayEditing = true
         journalView = JournalViewMode.DAY
         activeTab = TabId.JOURNAL
         showToast("已将随笔草稿导入今日日记编辑器 ✨")
@@ -634,6 +689,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                         })
                     }
                 })
+                put("homeInspiration", JSONObject().apply {
+                    put("text", homeInspirationText)
+                    put("photoUrl", homeInspirationPhotoUrl ?: "")
+                    put("location", homeInspirationLocation ?: "")
+                    put("saved", homeInspirationSaved)
+                })
             }
             prefs.edit().putString("state_v1", root.toString()).apply()
         }
@@ -707,6 +768,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 if (list.isNotEmpty()) journals = list
+            }
+            root.optJSONObject("homeInspiration")?.let { insp ->
+                homeInspirationText = insp.optString("text", "")
+                homeInspirationPhotoUrl = insp.optString("photoUrl").ifBlank { null }
+                homeInspirationLocation = insp.optString("location").ifBlank { null }
+                homeInspirationSaved = insp.optBoolean("saved", false)
             }
         }
     }

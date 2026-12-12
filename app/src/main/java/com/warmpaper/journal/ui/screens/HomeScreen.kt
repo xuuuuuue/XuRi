@@ -37,7 +37,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.warmpaper.journal.data.InitialData
 import com.warmpaper.journal.model.TodoCategory
 import com.warmpaper.journal.model.TodoItem
 import com.warmpaper.journal.model.TodoPriority
@@ -48,15 +47,20 @@ import com.warmpaper.journal.ui.theme.WarmColors
 fun HomeScreen(
     profile: UserProfile,
     todos: List<TodoItem>,
+    inspirationText: String,
+    inspirationPhotoUrl: String?,
+    inspirationLocation: String?,
+    isInspirationSaved: Boolean,
     onToggleTodo: (String) -> Unit,
     onNavigateToPlan: () -> Unit,
-    onSaveInspiration: (String, String?, String?) -> Unit,
+    onUpdateInspirationText: (String) -> Unit,
+    onUpdateInspirationPhoto: (String?) -> Unit,
+    onUpdateInspirationLocation: (String?) -> Unit,
+    onSaveInspirationDraft: () -> Unit,
+    onTransferToJournal: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var inspirationText by remember { mutableStateOf("") }
-    var inspirationPhotoUrl by remember { mutableStateOf<String?>(null) }
-    var locationTag by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -68,7 +72,7 @@ fun HomeScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            inspirationPhotoUrl = uri.toString()
+            onUpdateInspirationPhoto(uri.toString())
             onShowToast("已添加灵感配图 📷")
         }
     }
@@ -77,16 +81,16 @@ fun HomeScreen(
     val remainingCount = todos.size - completedCount
     val completionRate = if (todos.isNotEmpty()) ((completedCount * 100f) / todos.size).toInt() else 0
     val displayTasks = remember(todos) {
-        val home = todos.filter { it.showOnHome }.take(4)
-        home.ifEmpty { todos.take(4) }
+        val home = todos.filter { it.showOnHome }.take(3)
+        home.ifEmpty { todos.take(3) }
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmColors.CanvasCream),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Greeting & Date Row
         item {
@@ -98,45 +102,45 @@ fun HomeScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.WbSunny,
                             contentDescription = null,
                             tint = WarmColors.AmberAccent,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "2026年11月4日 星期三 · 霜降第十候",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             color = WarmColors.TextSecondary,
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "早安，今天也是充满期待的一天 ☕",
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = WarmColors.CoffeePrimary,
-                        lineHeight = 26.sp
+                        lineHeight = 23.sp
                     )
                 }
 
-                Box(modifier = Modifier.size(48.dp)) {
+                Box(modifier = Modifier.size(44.dp)) {
                     AsyncImage(
-                        model = InitialData.AVATAR_HOME_URL,
+                        model = profile.avatarUrl,
                         contentDescription = "${profile.name} 的头像",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(WarmColors.SurfaceContainerHigh)
                             .border(2.dp, Color.White, CircleShape)
                     )
                     Box(
                         modifier = Modifier
-                            .size(13.dp)
+                            .size(12.dp)
                             .align(Alignment.BottomEnd)
                             .clip(CircleShape)
                             .background(WarmColors.PriorityLow)
@@ -149,12 +153,14 @@ fun HomeScreen(
         // Rhythm Overview Card
         item {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = WarmColors.SurfaceWhite,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -162,17 +168,17 @@ fun HomeScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(WarmColors.CoffeePrimary)
                             )
                             Text(
                                 text = "今日节奏概览",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = WarmColors.TextMain
                             )
@@ -180,10 +186,10 @@ fun HomeScreen(
 
                         Surface(
                             shape = CircleShape,
-                            color = WarmColors.AmberSoft.copy(alpha = 0.4f)
+                            color = WarmColors.AmberSoft.copy(alpha = 0.45f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -191,11 +197,11 @@ fun HomeScreen(
                                     imageVector = Icons.Filled.LocalFireDepartment,
                                     contentDescription = null,
                                     tint = Color(0xFF785900),
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = "连续记录 ${profile.streakDays} 天",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF785900)
                                 )
@@ -203,19 +209,19 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
-                            modifier = Modifier.size(92.dp),
+                            modifier = Modifier.size(72.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val strokeWidth = 8.dp.toPx()
+                                val strokeWidth = 6.5.dp.toPx()
                                 drawArc(
                                     color = WarmColors.SurfaceContainer,
                                     startAngle = -90f,
@@ -234,14 +240,16 @@ fun HomeScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = "$completionRate%",
-                                    fontSize = 18.sp,
+                                    fontSize = 15.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = WarmColors.CoffeePrimary
+                                    color = WarmColors.CoffeePrimary,
+                                    lineHeight = 17.sp
                                 )
                                 Text(
                                     text = "完成率",
-                                    fontSize = 10.sp,
-                                    color = WarmColors.TextSecondary
+                                    fontSize = 9.sp,
+                                    color = WarmColors.TextSecondary,
+                                    lineHeight = 11.sp
                                 )
                             }
                         }
@@ -328,12 +336,15 @@ fun HomeScreen(
         // Quick Inspiration Card
         item {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = WarmColors.SurfaceWhite,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -341,30 +352,59 @@ fun HomeScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.EditNote,
                                 contentDescription = null,
                                 tint = WarmColors.CoffeePrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "今日灵感",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = WarmColors.TextMain
                             )
+                            if (isInspirationSaved) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = WarmColors.AmberSoft.copy(alpha = 0.5f)
+                                ) {
+                                    Text(
+                                        text = "已暂存",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WarmColors.CoffeePrimary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = "随手记",
-                            fontSize = 12.sp,
-                            color = WarmColors.TextSecondary
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onTransferToJournal() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "写入日记",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WarmColors.TextSecondary
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = "写入日记",
+                                tint = WarmColors.TextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = WarmColors.CanvasCream.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
                         modifier = Modifier.fillMaxWidth()
@@ -372,23 +412,23 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 98.dp)
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .defaultMinSize(minHeight = 70.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             if (inspirationText.isEmpty()) {
                                 Text(
                                     text = "“每一笔记录，都是与时间订下的安静契约。”写下此刻的想法...",
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 21.sp,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 19.sp,
                                     color = WarmColors.TextPlaceholder
                                 )
                             }
                             BasicTextField(
                                 value = inspirationText,
-                                onValueChange = { inspirationText = it },
+                                onValueChange = onUpdateInspirationText,
                                 textStyle = TextStyle(
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 21.sp,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 19.sp,
                                     color = WarmColors.TextMain
                                 ),
                                 cursorBrush = SolidColor(WarmColors.CoffeePrimary),
@@ -397,7 +437,7 @@ fun HomeScreen(
                         }
                     }
 
-                    if (inspirationPhotoUrl != null || locationTag != null) {
+                    if (inspirationPhotoUrl != null || inspirationLocation != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -425,7 +465,7 @@ fun HomeScreen(
                                             .size(20.dp)
                                             .clip(CircleShape)
                                             .background(Color.Black.copy(alpha = 0.58f))
-                                            .clickable { inspirationPhotoUrl = null },
+                                            .clickable { onUpdateInspirationPhoto(null) },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -438,7 +478,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (locationTag != null) {
+                            if (inspirationLocation != null) {
                                 Surface(
                                     shape = CircleShape,
                                     color = WarmColors.SurfaceContainerLow
@@ -455,7 +495,7 @@ fun HomeScreen(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = locationTag.orEmpty(),
+                                            text = inspirationLocation,
                                             fontSize = 11.sp,
                                             color = WarmColors.CoffeePrimary
                                         )
@@ -482,7 +522,7 @@ fun HomeScreen(
                                 }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -490,11 +530,11 @@ fun HomeScreen(
                                         imageVector = Icons.Outlined.AddPhotoAlternate,
                                         contentDescription = null,
                                         tint = WarmColors.CoffeePrimary,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "添加图片",
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = WarmColors.CoffeePrimary
                                     )
@@ -503,18 +543,19 @@ fun HomeScreen(
 
                             Surface(
                                 shape = CircleShape,
-                                color = if (locationTag != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
+                                color = if (inspirationLocation != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
                                 border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
                                 modifier = Modifier.clickable {
-                                    locationTag = if (locationTag == null) "梧桐路 · 浅野咖啡" else null
+                                    val nextLocation = if (inspirationLocation == null) "梧桐路 · 浅野咖啡" else null
+                                    onUpdateInspirationLocation(nextLocation)
                                     onShowToast(
-                                        if (locationTag != null) "已获取当前位置：$locationTag 📍"
+                                        if (nextLocation != null) "已获取当前位置：$nextLocation 📍"
                                         else "已取消位置标记"
                                     )
                                 }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -522,11 +563,11 @@ fun HomeScreen(
                                         imageVector = Icons.Outlined.LocationOn,
                                         contentDescription = null,
                                         tint = WarmColors.CoffeePrimary,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "定位",
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = WarmColors.CoffeePrimary
                                     )
@@ -535,38 +576,26 @@ fun HomeScreen(
                         }
 
                         Button(
-                            onClick = {
-                                if (inspirationText.isBlank() && inspirationPhotoUrl == null) {
-                                    onShowToast("已记录此刻的心情 ✨")
-                                } else {
-                                    onSaveInspiration(
-                                        inspirationText.trim(),
-                                        inspirationPhotoUrl,
-                                        locationTag
-                                    )
-                                    inspirationText = ""
-                                    inspirationPhotoUrl = null
-                                    locationTag = null
-                                }
-                            },
+                            onClick = onSaveInspirationDraft,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "保存记录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(text = "保存记录", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        item { Spacer(modifier = Modifier.height(72.dp)) }
+        item { Spacer(modifier = Modifier.height(64.dp)) }
     }
 }
 
@@ -578,24 +607,24 @@ private fun MetricBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = WarmColors.CanvasCream.copy(alpha = 0.75f),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text(text = label, fontSize = 11.sp, color = WarmColors.TextSecondary)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(text = label, fontSize = 10.5.sp, color = WarmColors.TextSecondary)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "$value",
-                    fontSize = 22.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     color = valueColor
                 )
                 Text(
                     text = "项",
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = WarmColors.TextSecondary,
-                    modifier = Modifier.padding(bottom = 3.dp)
+                    modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
         }
@@ -616,28 +645,28 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = WarmColors.SurfaceWhite.copy(alpha = if (task.completed) 0.7f else 1f),
         shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(21.dp)
                         .clip(CircleShape)
                         .background(if (task.completed) WarmColors.PriorityLow else Color.Transparent)
                         .border(
-                            width = 2.dp,
+                            width = 1.8.dp,
                             color = if (task.completed) WarmColors.PriorityLow else WarmColors.CoffeePrimary.copy(alpha = 0.4f),
                             shape = CircleShape
                         )
@@ -649,7 +678,7 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                             imageVector = Icons.Filled.Check,
                             contentDescription = "已完成",
                             tint = Color.White,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
@@ -657,11 +686,11 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
                             text = task.title,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (task.completed) WarmColors.TextPlaceholder else WarmColors.TextMain,
                             textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
@@ -671,7 +700,7 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                         )
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.5.dp)
                                 .clip(CircleShape)
                                 .background(priorityColor)
                         )
@@ -684,11 +713,11 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                             imageVector = Icons.Outlined.Schedule,
                             contentDescription = null,
                             tint = WarmColors.TextSecondary,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = task.timeRange,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             color = WarmColors.TextSecondary
                         )
                     }
@@ -698,10 +727,10 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
             Surface(shape = CircleShape, color = catBg) {
                 Text(
                     text = task.category.label,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = catText,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }
         }

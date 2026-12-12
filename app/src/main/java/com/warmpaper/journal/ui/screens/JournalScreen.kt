@@ -102,8 +102,10 @@ fun JournalScreen(
     draftMood: String,
     draftPhotoUrl: String?,
     draftLocation: String?,
+    isDayEditing: Boolean,
     onChangeView: (JournalViewMode) -> Unit,
     onOpenDetail: (String) -> Unit,
+    onToggleDayEditing: (Boolean) -> Unit,
     onUpdateDraft: (String?, String?, String?) -> Unit,
     onUpdateDraftPhoto: (String?) -> Unit,
     onUpdateDraftLocation: (String?) -> Unit,
@@ -131,7 +133,6 @@ fun JournalScreen(
 
     var customMoods by remember { mutableStateOf(INITIAL_MOODS) }
     var showCustomMoodDialog by remember { mutableStateOf(false) }
-    var isDayEditing by remember { mutableStateOf(true) }
 
     val dayPhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -615,9 +616,10 @@ fun JournalScreen(
                                             shape = CircleShape,
                                             color = if (isDayEditing) WarmColors.SurfaceContainerHigh else WarmColors.AmberGold.copy(alpha = 0.25f),
                                             modifier = Modifier.clickable {
-                                                isDayEditing = !isDayEditing
+                                                val next = !isDayEditing
+                                                onToggleDayEditing(next)
                                                 onShowToast(
-                                                    if (isDayEditing) "已切换至编辑状态" else "已切换至预览模式"
+                                                    if (next) "已切换至编辑状态" else "已切换至预览模式"
                                                 )
                                             }
                                         ) {
@@ -643,7 +645,7 @@ fun JournalScreen(
                                                     draftPhotoUrl,
                                                     draftLocation
                                                 )
-                                                isDayEditing = false
+                                                onToggleDayEditing(false)
                                             }
                                         ) {
                                             Text(
@@ -959,7 +961,7 @@ fun JournalScreen(
                                                     "$draftContent\n微风吹过窗棂，记录下此刻松弛而安静的感受。"
                                                 }
                                                 onUpdateDraft(null, appended, null)
-                                                isDayEditing = true
+                                                onToggleDayEditing(true)
                                                 onShowToast("语音转文字已插入日记正文 🎙️")
                                             },
                                             verticalAlignment = Alignment.CenterVertically,
