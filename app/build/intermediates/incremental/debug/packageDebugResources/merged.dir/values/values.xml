@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">序日</string>
-    <style name="Theme.WarmPaperJournal" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#FDF8EC</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowBackground">#FDF8EC</item>
-    </style>
-</resources>
