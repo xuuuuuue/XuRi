@@ -1,6 +1,6 @@
 # Gradle 相关缓存
 .gradle/
-build/
+**/build/
 !gradle/wrapper/gradle-wrapper.jar
 
 # 本地配置文件（重点：千万别传）
