@@ -3,12 +3,21 @@ package com.warmpaper.journal.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -20,8 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.warmpaper.journal.R
@@ -29,6 +42,10 @@ import com.warmpaper.journal.data.JournalViewModel
 import com.warmpaper.journal.model.*
 import com.warmpaper.journal.ui.screens.*
 import com.warmpaper.journal.ui.theme.WarmColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -243,6 +260,7 @@ fun MainScreen(viewModel: JournalViewModel) {
                     TabId.PLAN -> TodoScreen(
                         todos = viewModel.todos,
                         timelineNodes = viewModel.timelineNodes,
+                        customCategories = viewModel.customTodoCategories,
                         streakDays = viewModel.profile.streakDays,
                         onToggleTodo = viewModel::toggleTodo,
                         onRequestDeleteTodo = viewModel::requestDeleteTodo,
@@ -303,83 +321,668 @@ fun MainScreen(viewModel: JournalViewModel) {
 
     // New Todo Bottom Sheet
     if (viewModel.isNewTodoSheetOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var title by remember { mutableStateOf("") }
-        var date by remember { mutableStateOf("2026-11-04") }
+        var date by remember { mutableStateOf("2026/11/04") }
         var time by remember { mutableStateOf("16:00") }
-        var category by remember(viewModel.presetTodoCategory) {
-            mutableStateOf(viewModel.presetTodoCategory ?: TodoCategory.STUDY)
+        var selectedTagKey by remember(viewModel.presetTodoCategory, viewModel.presetCustomCategoryId) {
+            mutableStateOf(
+                viewModel.presetCustomCategoryId
+                    ?: viewModel.presetTodoCategory?.name
+                    ?: TodoCategory.STUDY.name
+            )
         }
         var notes by remember { mutableStateOf("") }
 
+        var showDatePickerDialog by remember { mutableStateOf(false) }
+        var showTimePickerDialog by remember { mutableStateOf(false) }
+        var showCustomCategoryDialog by remember { mutableStateOf(false) }
+
+        val tagRows = remember(viewModel.todos, viewModel.customTodoCategories) {
+            val builtInCounts = TodoCategory.entries.associateWith { cat ->
+                viewModel.todos.count { it.customCategoryId == null && it.category == cat }
+            }
+            val customCounts = viewModel.customTodoCategories.associate { cat ->
+                cat.id to viewModel.todos.count { it.customCategoryId == cat.id }
+            }
+            fun makeTag(
+                key: String,
+                label: String,
+                colorHex: Long,
+                builtIn: TodoCategory?,
+                custom: CustomTodoCategory?,
+                baseOrder: Int
+            ): SelectableTodoTag {
+                val accent = Color(colorHex)
+                return SelectableTodoTag(
+                    key = key,
+                    label = label,
+                    accentColor = accent,
+                    selectedBgColor = accent.copy(alpha = 0.14f),
+                    selectedBorderColor = accent.copy(alpha = 0.55f),
+                    builtIn = builtIn,
+                    custom = custom,
+                    baseOrder = baseOrder
+                )
+            }
+            val baseTags = listOf(
+                makeTag(TodoCategory.STUDY.name, TodoCategory.STUDY.label, 0xFF1976D2L, TodoCategory.STUDY, null, 0),
+                makeTag(TodoCategory.LIFE.name, TodoCategory.LIFE.label, 0xFF2E7D32L, TodoCategory.LIFE, null, 1),
+                makeTag(TodoCategory.WORK.name, TodoCategory.WORK.label, 0xFF8C6D1FL, TodoCategory.WORK, null, 2),
+                makeTag(TodoCategory.OTHER.name, TodoCategory.OTHER.label, 0xFF6B4E31L, TodoCategory.OTHER, null, Int.MAX_VALUE)
+            )
+            val customTags = viewModel.customTodoCategories.mapIndexed { idx, cat ->
+                makeTag(cat.id, cat.label, cat.colorHex, null, cat, 3 + idx)
+            }
+            (baseTags + customTags)
+                .sortedWith(
+                    compareByDescending<SelectableTodoTag> { tag ->
+                        if (tag.custom != null) customCounts[tag.custom.id] ?: 0
+                        else builtInCounts[tag.builtIn] ?: 0
+                    }.thenBy { it.baseOrder }
+                )
+                .chunked(4)
+        }
+
         ModalBottomSheet(
             onDismissRequest = viewModel::closeNewTodoSheet,
-            containerColor = WarmColors.SurfaceWhite
+            sheetState = sheetState,
+            containerColor = WarmColors.SurfaceWhite,
+            dragHandle = { BottomSheetDefaults.DragHandle(color = WarmColors.OutlineVariant.copy(alpha = 0.7f)) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("新建待办", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = WarmColors.TextMain)
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("待办内容 *") },
-                    placeholder = { Text("例如：研读认知设计系统规范...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = date,
-                        onValueChange = { date = it },
-                        label = { Text("日期") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = time,
-                        onValueChange = { time = it },
-                        label = { Text("时间") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TodoCategory.entries.forEach { cat ->
-                        val selected = category == cat
-                        FilterChip(
-                            selected = selected,
-                            onClick = { category = cat },
-                            label = { Text(cat.label) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EditCalendar,
+                            contentDescription = null,
+                            tint = WarmColors.CoffeePrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "新建待办",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WarmColors.Primary
+                        )
+                    }
+                    IconButton(
+                        onClick = viewModel::closeNewTodoSheet,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "关闭",
+                            tint = WarmColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("备忘备注（选填）") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
+
+                HorizontalDivider(color = WarmColors.SurfaceContainer, thickness = 1.dp)
+
+                // 待办内容 + 语音输入
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "待办内容",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarmColors.TextSecondary
+                        )
+                        Text(
+                            text = "支持语音输入",
+                            fontSize = 11.5.sp,
+                            color = WarmColors.TextSecondary
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = WarmColors.CanvasCream.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (title.isEmpty()) {
+                                    Text(
+                                        text = "输入待办事项内容...",
+                                        fontSize = 14.sp,
+                                        color = WarmColors.TextPlaceholder
+                                    )
+                                }
+                                BasicTextField(
+                                    value = title,
+                                    onValueChange = { title = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontSize = 14.sp,
+                                        color = WarmColors.TextMain
+                                    ),
+                                    cursorBrush = SolidColor(WarmColors.CoffeePrimary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.Mic,
+                                contentDescription = "语音输入",
+                                tint = WarmColors.CoffeePrimary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable {
+                                        if (title.isBlank()) {
+                                            title = "整理今日手账与学习笔记"
+                                        } else {
+                                            title = "${title.trim()}（重要）"
+                                        }
+                                        viewModel.showToast("语音转文字已填入待办内容 🎙️")
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                // 选择日期 & 选择时间（支持直接输入 + 弹窗选择）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "选择日期",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarmColors.TextSecondary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = WarmColors.CanvasCream.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 11.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CalendarToday,
+                                    contentDescription = null,
+                                    tint = WarmColors.TextPlaceholder,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                BasicTextField(
+                                    value = date,
+                                    onValueChange = { date = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WarmColors.TextMain
+                                    ),
+                                    cursorBrush = SolidColor(WarmColors.CoffeePrimary),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.DateRange,
+                                    contentDescription = "选择日期",
+                                    tint = WarmColors.CoffeePrimary,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable { showDatePickerDialog = true }
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "选择时间",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarmColors.TextSecondary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = WarmColors.CanvasCream.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 11.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Schedule,
+                                    contentDescription = null,
+                                    tint = WarmColors.TextPlaceholder,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                BasicTextField(
+                                    value = time,
+                                    onValueChange = { time = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WarmColors.TextMain
+                                    ),
+                                    cursorBrush = SolidColor(WarmColors.CoffeePrimary),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AccessTime,
+                                        contentDescription = "选择时间",
+                                        tint = WarmColors.CoffeePrimary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clickable { showTimePickerDialog = true }
+                                    )
+
+                                    DropdownMenu(
+                                        expanded = showTimePickerDialog,
+                                        onDismissRequest = { showTimePickerDialog = false },
+                                        offset = DpOffset(x = 0.dp, y = 10.dp),
+                                        containerColor = WarmColors.SurfaceWhite,
+                                        shape = RoundedCornerShape(14.dp),
+                                        shadowElevation = 6.dp,
+                                        border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest)
+                                    ) {
+                                        val parts = time.split(":")
+                                        val selectedHour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 16
+                                        val selectedMinute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                                        val hourListState = rememberLazyListState(
+                                            initialFirstVisibleItemIndex = (selectedHour - 1).coerceAtLeast(0)
+                                        )
+                                        val minuteListState = rememberLazyListState(
+                                            initialFirstVisibleItemIndex = (selectedMinute - 1).coerceAtLeast(0)
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .width(140.dp)
+                                                .height(266.dp)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            LazyColumn(
+                                                state = hourListState,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                items(24) { hour ->
+                                                    val isSelected = hour == selectedHour
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(36.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(if (isSelected) WarmColors.CoffeePrimary else Color.Transparent)
+                                                            .then(
+                                                                if (isSelected) Modifier.border(1.5.dp, WarmColors.Primary, RoundedCornerShape(8.dp))
+                                                                else Modifier
+                                                            )
+                                                            .clickable {
+                                                                time = String.format(Locale.getDefault(), "%02d:%02d", hour, selectedMinute)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = String.format(Locale.getDefault(), "%02d", hour),
+                                                            fontSize = 15.sp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isSelected) Color.White else WarmColors.TextMain
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .fillMaxHeight()
+                                                    .padding(vertical = 6.dp)
+                                                    .background(WarmColors.SurfaceContainerHighest)
+                                            )
+
+                                            LazyColumn(
+                                                state = minuteListState,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                items(60) { minute ->
+                                                    val isSelected = minute == selectedMinute
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(36.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(if (isSelected) WarmColors.CoffeePrimary else Color.Transparent)
+                                                            .then(
+                                                                if (isSelected) Modifier.border(1.5.dp, WarmColors.Primary, RoundedCornerShape(8.dp))
+                                                                else Modifier
+                                                            )
+                                                            .clickable {
+                                                                time = String.format(Locale.getDefault(), "%02d:%02d", selectedHour, minute)
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = String.format(Locale.getDefault(), "%02d", minute),
+                                                            fontSize = 15.sp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isSelected) Color.White else WarmColors.TextMain
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 选择分类（独立重组作用域 + 无卡顿瞬时切换，按现有待办分类个数由多到少排列）
+                TodoCategorySelector(
+                    tagRows = tagRows,
+                    selectedKeyProvider = { selectedTagKey },
+                    onTagClick = { tag ->
+                        if (tag.builtIn == TodoCategory.OTHER) {
+                            showCustomCategoryDialog = true
+                        } else {
+                            selectedTagKey = tag.key
+                        }
+                    }
                 )
+
+                // 备忘备注 (选填)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "备忘备注 (选填)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WarmColors.TextSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = WarmColors.CanvasCream.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, WarmColors.SurfaceContainerHighest),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 76.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            if (notes.isEmpty()) {
+                                Text(
+                                    text = "补充关于此待办的详细记录或注意事项...",
+                                    fontSize = 13.sp,
+                                    color = WarmColors.TextPlaceholder
+                                )
+                            }
+                            BasicTextField(
+                                value = notes,
+                                onValueChange = { notes = it },
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp,
+                                    color = WarmColors.TextMain
+                                ),
+                                cursorBrush = SolidColor(WarmColors.CoffeePrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
                 Button(
                     onClick = {
                         if (title.isBlank()) {
                             viewModel.showToast("请先输入待办内容哦 ✍️")
                         } else {
-                            viewModel.createTodo(title.trim(), date, time, category, notes.trim())
+                            val chosenCustom = viewModel.customTodoCategories.firstOrNull { it.id == selectedTagKey }
+                            val chosenBuiltIn = TodoCategory.entries.firstOrNull { it.name == selectedTagKey } ?: TodoCategory.OTHER
+                            viewModel.createTodo(
+                                title = title.trim(),
+                                date = date.trim(),
+                                time = time.trim(),
+                                category = chosenBuiltIn,
+                                notes = notes.trim(),
+                                customCategory = chosenCustom
+                            )
                             viewModel.closeNewTodoSheet()
                         }
                     },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
-                    Text("确认创建待办", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Outlined.TaskAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("确认创建待办", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(modifier = Modifier.height(16.dp))
             }
+        }
+
+        if (showDatePickerDialog) {
+            val initialMillis = remember(date) {
+                runCatching {
+                    val fmt = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    fmt.parse(date.replace("-", "/"))?.time
+                }.getOrNull() ?: System.currentTimeMillis()
+            }
+            val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+            val warmDatePickerColors = DatePickerDefaults.colors(
+                containerColor = WarmColors.SurfaceWhite,
+                titleContentColor = WarmColors.TextSecondary,
+                headlineContentColor = WarmColors.Primary,
+                weekdayContentColor = WarmColors.TextSecondary,
+                subheadContentColor = WarmColors.CoffeePrimary,
+                navigationContentColor = WarmColors.CoffeePrimary,
+                yearContentColor = WarmColors.TextMain,
+                currentYearContentColor = WarmColors.CoffeePrimary,
+                selectedYearContentColor = Color.White,
+                selectedYearContainerColor = WarmColors.CoffeePrimary,
+                dayContentColor = WarmColors.TextMain,
+                disabledDayContentColor = WarmColors.TextPlaceholder,
+                selectedDayContentColor = Color.White,
+                selectedDayContainerColor = WarmColors.CoffeePrimary,
+                todayContentColor = WarmColors.CoffeePrimary,
+                todayDateBorderColor = WarmColors.AmberAccent,
+                dayInSelectionRangeContainerColor = WarmColors.AmberSoft,
+                dayInSelectionRangeContentColor = WarmColors.Primary,
+                dividerColor = WarmColors.SurfaceContainerHighest,
+                dateTextFieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = WarmColors.CoffeePrimary,
+                    unfocusedBorderColor = WarmColors.OutlineVariant,
+                    focusedLabelColor = WarmColors.CoffeePrimary,
+                    unfocusedLabelColor = WarmColors.TextSecondary,
+                    cursorColor = WarmColors.CoffeePrimary,
+                    focusedTextColor = WarmColors.TextMain,
+                    unfocusedTextColor = WarmColors.TextMain
+                )
+            )
+            DatePickerDialog(
+                onDismissRequest = { showDatePickerDialog = false },
+                shape = RoundedCornerShape(24.dp),
+                colors = warmDatePickerColors,
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            datePickerState.selectedDateMillis?.let { millis ->
+                                val fmt = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).apply {
+                                    timeZone = TimeZone.getTimeZone("UTC")
+                                }
+                                date = fmt.format(Date(millis))
+                            }
+                            showDatePickerDialog = false
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WarmColors.CoffeePrimary,
+                            contentColor = Color.White
+                        )
+                    ) { Text("确定") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showDatePickerDialog = false },
+                        colors = ButtonDefaults.textButtonColors(contentColor = WarmColors.TextSecondary)
+                    ) { Text("取消") }
+                }
+            ) {
+                DatePicker(
+                    state = datePickerState,
+                    colors = warmDatePickerColors
+                )
+            }
+        }
+
+        if (showCustomCategoryDialog) {
+            var customCatTitle by remember { mutableStateOf("") }
+            val colorChoices = listOf(
+                0xFF1976D2L,
+                0xFF2E7D32L,
+                0xFFD97706L,
+                0xFFE05353L,
+                0xFF7E57C2L,
+                0xFF00897BL,
+                0xFF6B4E31L,
+                0xFFD81B60L
+            )
+            var chosenColorHex by remember { mutableStateOf(colorChoices.first()) }
+            AlertDialog(
+                onDismissRequest = { showCustomCategoryDialog = false },
+                containerColor = WarmColors.SurfaceWhite,
+                title = { Text("自定义分类标签", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = customCatTitle,
+                            onValueChange = { customCatTitle = it },
+                            label = { Text("分类标题 *") },
+                            placeholder = { Text("例如：阅读、健身、灵感...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "选择标签颜色",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WarmColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            colorChoices.forEach { hex ->
+                                val selected = chosenColorHex == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .then(
+                                            if (selected) Modifier.border(2.5.dp, WarmColors.Primary, CircleShape)
+                                            else Modifier
+                                        )
+                                        .clickable { chosenColorHex = hex },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val trimmed = customCatTitle.trim()
+                            if (trimmed.isBlank()) {
+                                viewModel.showToast("请先输入分类标题哦 ✍️")
+                            } else {
+                                val created = viewModel.addCustomTodoCategory(trimmed, chosenColorHex)
+                                selectedTagKey = created.id
+                                showCustomCategoryDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                    ) { Text("添加并使用") }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                selectedTagKey = TodoCategory.OTHER.name
+                                showCustomCategoryDialog = false
+                            }
+                        ) { Text("仅选「其他」") }
+                        TextButton(onClick = { showCustomCategoryDialog = false }) { Text("取消") }
+                    }
+                }
+            )
         }
     }
 
@@ -584,3 +1187,95 @@ private fun BottomNavTab(
         )
     }
 }
+
+private val TagPillShape = RoundedCornerShape(14.dp)
+private val UnselectedTagBgColor = WarmColors.CanvasCream.copy(alpha = 0.85f)
+private val UnselectedTagBorderColor = WarmColors.SurfaceContainerHighest
+
+@Composable
+private fun TodoCategorySelector(
+    tagRows: List<List<SelectableTodoTag>>,
+    selectedKeyProvider: () -> String,
+    onTagClick: (SelectableTodoTag) -> Unit
+) {
+    val selectedKey = selectedKeyProvider()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "选择分类",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = WarmColors.TextSecondary
+        )
+
+        tagRows.forEach { rowTags ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowTags.forEach { tag ->
+                    key(tag.key) {
+                        TodoCategoryTagPill(
+                            tag = tag,
+                            isSelected = tag.key == selectedKey,
+                            onClick = { onTagClick(tag) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                repeat(4 - rowTags.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodoCategoryTagPill(
+    tag: SelectableTodoTag,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .clip(TagPillShape)
+            .background(if (isSelected) tag.selectedBgColor else UnselectedTagBgColor)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) tag.selectedBorderColor else UnselectedTagBorderColor,
+                shape = TagPillShape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = tag.label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isSelected) tag.accentColor else WarmColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Immutable
+private data class SelectableTodoTag(
+    val key: String,
+    val label: String,
+    val accentColor: Color,
+    val selectedBgColor: Color,
+    val selectedBorderColor: Color,
+    val builtIn: TodoCategory?,
+    val custom: CustomTodoCategory?,
+    val baseOrder: Int
+)
+
+

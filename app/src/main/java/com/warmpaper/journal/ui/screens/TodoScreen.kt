@@ -1,5 +1,6 @@
 package com.warmpaper.journal.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,12 +34,13 @@ import com.warmpaper.journal.ui.theme.WarmColors
 fun TodoScreen(
     todos: List<TodoItem>,
     timelineNodes: List<TimelineNode>,
+    customCategories: List<CustomTodoCategory>,
     streakDays: Int,
     onToggleTodo: (String) -> Unit,
     onRequestDeleteTodo: (TodoItem) -> Unit,
     onMoveTodoUp: (String) -> Unit,
     onCycleTimelineStatus: (String) -> Unit,
-    onOpenNewTodoSheet: (TodoCategory?) -> Unit
+    onOpenNewTodoSheet: (TodoCategory?, String?) -> Unit
 ) {
     var viewMode by remember { mutableStateOf(TodoViewMode.HOME) }
     var filterMode by remember { mutableStateOf(TodoFilterMode.ALL) }
@@ -261,14 +266,14 @@ fun TodoScreen(
                         shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "今日待办时间轴",
+                                    text = "今日待办",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF333333)
@@ -279,13 +284,19 @@ fun TodoScreen(
                                     color = Color(0xFF888888)
                                 )
                             }
+                            Spacer(modifier = Modifier.height(12.dp))
                             HorizontalDivider(color = WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                            timelineNodes.forEach { node ->
-                                TimelineNodeRow(
-                                    node = node,
-                                    onCycleStatus = { onCycleTimelineStatus(node.id) }
-                                )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                timelineNodes.forEachIndexed { idx, node ->
+                                    TimelineNodeRow(
+                                        node = node,
+                                        isFirst = idx == 0,
+                                        isLast = idx == timelineNodes.lastIndex,
+                                        onCycleStatus = { onCycleTimelineStatus(node.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -296,18 +307,42 @@ fun TodoScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         listOf(TodoCategory.STUDY, TodoCategory.LIFE, TodoCategory.WORK, TodoCategory.OTHER).forEach { cat ->
-                            val catTasks = todos.filter { it.category == cat }
+                            val catTasks = todos.filter { it.customCategoryId == null && it.category == cat }
                             if (catTasks.isNotEmpty() || cat == TodoCategory.STUDY || cat == TodoCategory.LIFE) {
+                                val (badgeBg, badgeText) = when (cat) {
+                                    TodoCategory.STUDY -> Color(0xFFE3F2FD) to Color(0xFF1976D2)
+                                    TodoCategory.LIFE -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
+                                    TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
+                                    TodoCategory.OTHER -> WarmColors.AmberSoft.copy(alpha = 0.45f) to WarmColors.CoffeePrimary
+                                }
                                 CategoryCard(
-                                    category = cat,
+                                    label = cat.label,
+                                    badgeBg = badgeBg,
+                                    badgeText = badgeText,
                                     tasks = catTasks,
                                     deleteMode = catDeleteMode,
                                     onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
-                                    onAddCategoryTodo = { onOpenNewTodoSheet(cat) },
+                                    onAddCategoryTodo = { onOpenNewTodoSheet(cat, null) },
                                     onToggleTodo = onToggleTodo,
                                     onDeleteTodo = onRequestDeleteTodo
                                 )
                             }
+                        }
+
+                        customCategories.forEach { customCat ->
+                            val catTasks = todos.filter { it.customCategoryId == customCat.id }
+                            val accent = Color(customCat.colorHex)
+                            CategoryCard(
+                                label = customCat.label,
+                                badgeBg = accent.copy(alpha = 0.14f),
+                                badgeText = accent,
+                                tasks = catTasks,
+                                deleteMode = catDeleteMode,
+                                onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
+                                onAddCategoryTodo = { onOpenNewTodoSheet(null, customCat.id) },
+                                onToggleTodo = onToggleTodo,
+                                onDeleteTodo = onRequestDeleteTodo
+                            )
                         }
                     }
                 }
@@ -418,7 +453,7 @@ private fun TodoGroupSection(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${task.dateLabel ?: task.timeRange} · ${task.category.label}",
+                                text = "${task.dateLabel ?: task.timeRange} · ${task.displayCategoryLabel}",
                                 fontSize = 11.sp,
                                 color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
                             )
@@ -457,7 +492,12 @@ private fun TodoGroupSection(
 }
 
 @Composable
-private fun TimelineNodeRow(node: TimelineNode, onCycleStatus: () -> Unit) {
+private fun TimelineNodeRow(
+    node: TimelineNode,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onCycleStatus: () -> Unit
+) {
     val cardColor = when (node.theme) {
         TimelineTheme.YELLOW -> Color(0xFFFFF4C7)
         TimelineTheme.GREEN -> Color(0xFFE7F8E8)
@@ -466,11 +506,23 @@ private fun TimelineNodeRow(node: TimelineNode, onCycleStatus: () -> Unit) {
         TimelineTheme.PURPLE -> Color(0xFFF3EEFE)
     }
 
+    val isCross = node.status == TodoStatus.CANCELLED ||
+            (node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING)
+    val isCompleted = node.status == TodoStatus.COMPLETED
+    val isInProgress = node.status == TodoStatus.IN_PROGRESS
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.weight(1f).padding(end = 12.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp, top = 8.dp, bottom = 8.dp),
+            contentAlignment = Alignment.CenterEnd
+        ) {
             if (node.isRightSide) {
                 Text(text = node.timeLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF333333))
             } else {
@@ -480,30 +532,75 @@ private fun TimelineNodeRow(node: TimelineNode, onCycleStatus: () -> Unit) {
 
         Box(
             modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        node.status == TodoStatus.COMPLETED -> WarmColors.GreenCheck
-                        node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING -> Color(0xFFE53E3E)
-                        else -> Color.White
-                    }
-                )
-                .border(
-                    width = 2.dp,
-                    color = if (node.status == TodoStatus.COMPLETED) WarmColors.GreenCheck else Color(0xFFB0B0B0),
-                    shape = CircleShape
-                ),
+                .width(30.dp)
+                .fillMaxHeight()
+                .drawBehind {
+                    val x = size.width / 2f
+                    val startY = if (isFirst) 4.dp.toPx() else 0f
+                    val endY = if (isLast) size.height - 4.dp.toPx() else size.height
+                    drawLine(
+                        color = Color(0xFF685C53).copy(alpha = 0.68f),
+                        start = Offset(x, startY),
+                        end = Offset(x, endY),
+                        strokeWidth = 1.8.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
+                    )
+                },
             contentAlignment = Alignment.Center
         ) {
-            if (node.status == TodoStatus.COMPLETED) {
-                Icon(imageVector = Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-            } else if (node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING) {
-                Icon(imageVector = Icons.Filled.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isCompleted -> WarmColors.GreenCheck
+                            isCross -> Color(0xFFE53E3E)
+                            else -> Color.White
+                        }
+                    )
+                    .border(
+                        width = 2.dp,
+                        color = when {
+                            isCompleted -> WarmColors.GreenCheck
+                            isCross -> Color(0xFFE53E3E)
+                            isInProgress -> Color(0xFF1E88E5)
+                            else -> Color(0xFFB0B0B0)
+                        },
+                        shape = CircleShape
+                    )
+                    .clickable { onCycleStatus() },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isCompleted -> Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "已完成",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    isCross -> Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "已取消",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    isInProgress -> Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1E88E5))
+                    )
+                }
             }
         }
 
-        Box(modifier = Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
             if (node.isRightSide) {
                 TimelineCard(node = node, bg = cardColor, onCycleStatus = onCycleStatus)
             } else {
@@ -515,25 +612,35 @@ private fun TimelineNodeRow(node: TimelineNode, onCycleStatus: () -> Unit) {
 
 @Composable
 private fun TimelineCard(node: TimelineNode, bg: Color, onCycleStatus: () -> Unit) {
+    val hasBlueOutline = node.theme == TimelineTheme.MINT_BLUE && node.status == TodoStatus.PENDING
+    val statusColor = when {
+        node.status == TodoStatus.COMPLETED -> Color(0xFF2E7D32)
+        node.status == TodoStatus.CANCELLED || hasBlueOutline -> Color(0xFFE53E3E)
+        node.status == TodoStatus.IN_PROGRESS -> Color(0xFF1976D2)
+        else -> WarmColors.CoffeePrimary
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = bg,
-        shadowElevation = 1.dp
+        border = if (hasBlueOutline) BorderStroke(1.5.dp, Color(0xFF1E88E5)) else null,
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
             Text(text = node.rangeLabel, fontSize = 11.sp, color = Color(0xFF5F564F))
             Text(text = node.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF262320))
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Surface(
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.85f),
+                color = Color.White.copy(alpha = 0.88f),
+                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.25f)),
                 modifier = Modifier.clickable { onCycleStatus() }
             ) {
                 Text(
                     text = node.status.label,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = WarmColors.CoffeePrimary,
+                    color = statusColor,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
@@ -543,7 +650,9 @@ private fun TimelineCard(node: TimelineNode, bg: Color, onCycleStatus: () -> Uni
 
 @Composable
 private fun CategoryCard(
-    category: TodoCategory,
+    label: String,
+    badgeBg: Color,
+    badgeText: Color,
     tasks: List<TodoItem>,
     deleteMode: Boolean,
     onToggleDeleteMode: () -> Unit,
@@ -551,13 +660,6 @@ private fun CategoryCard(
     onToggleTodo: (String) -> Unit,
     onDeleteTodo: (TodoItem) -> Unit
 ) {
-    val (badgeBg, badgeText) = when (category) {
-        TodoCategory.STUDY -> Color(0xFFE3F2FD) to Color(0xFF1976D2)
-        TodoCategory.LIFE -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
-        TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
-        TodoCategory.OTHER -> WarmColors.AmberSoft.copy(alpha = 0.45f) to WarmColors.CoffeePrimary
-    }
-
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = WarmColors.SurfaceWhite,
@@ -576,7 +678,7 @@ private fun CategoryCard(
                 ) {
                     Surface(shape = RoundedCornerShape(12.dp), color = badgeBg) {
                         Text(
-                            text = category.label,
+                            text = label,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = badgeText,
@@ -607,7 +709,7 @@ private fun CategoryCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
-                            contentDescription = "添加${category.label}待办",
+                            contentDescription = "添加${label}待办",
                             tint = badgeText,
                             modifier = Modifier.size(18.dp)
                         )

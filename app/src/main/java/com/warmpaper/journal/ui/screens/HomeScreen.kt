@@ -638,10 +638,15 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
         TodoPriority.MID -> WarmColors.PriorityMid
         TodoPriority.LOW -> WarmColors.PriorityLow
     }
-    val (catBg, catText) = when (task.category) {
-        TodoCategory.STUDY -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
-        TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
-        else -> Color(0xFFF3ECE4) to WarmColors.CoffeePrimary
+    val (catBg, catText) = if (task.customCategoryColorHex != null) {
+        val accent = Color(task.customCategoryColorHex)
+        accent.copy(alpha = 0.14f) to accent
+    } else {
+        when (task.category) {
+            TodoCategory.STUDY -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
+            TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
+            else -> Color(0xFFF3ECE4) to WarmColors.CoffeePrimary
+        }
     }
 
     Surface(
@@ -726,7 +731,7 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
 
             Surface(shape = CircleShape, color = catBg) {
                 Text(
-                    text = task.category.label,
+                    text = task.displayCategoryLabel,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = catText,

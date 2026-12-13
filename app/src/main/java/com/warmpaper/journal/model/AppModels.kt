@@ -52,6 +52,12 @@ enum class JournalViewMode(val label: String) {
     DETAIL("详情")
 }
 
+data class CustomTodoCategory(
+    val id: String,
+    val label: String,
+    val colorHex: Long
+)
+
 data class TodoItem(
     val id: String,
     val title: String,
@@ -63,8 +69,14 @@ data class TodoItem(
     val group: TodoGroup,
     val isFeatured: Boolean = false,
     val notes: String? = null,
-    val showOnHome: Boolean = false
-)
+    val showOnHome: Boolean = false,
+    val customCategoryId: String? = null,
+    val customCategoryLabel: String? = null,
+    val customCategoryColorHex: Long? = null
+) {
+    val displayCategoryLabel: String
+        get() = customCategoryLabel?.takeIf { it.isNotBlank() } ?: category.label
+}
 
 enum class TimelineTheme {
     YELLOW, GREEN, CYAN, MINT_BLUE, PURPLE

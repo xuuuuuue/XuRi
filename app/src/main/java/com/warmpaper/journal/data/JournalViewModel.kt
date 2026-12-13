@@ -78,6 +78,12 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     var presetTodoCategory by mutableStateOf<TodoCategory?>(null)
         private set
 
+    var presetCustomCategoryId by mutableStateOf<String?>(null)
+        private set
+
+    var customTodoCategories by mutableStateOf<List<CustomTodoCategory>>(emptyList())
+        private set
+
     var todoToDelete by mutableStateOf<TodoItem?>(null)
         private set
 
@@ -136,13 +142,35 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         activeTab = TabId.JOURNAL
     }
 
-    fun openNewTodoSheet(category: TodoCategory? = null) {
+    fun openNewTodoSheet(category: TodoCategory? = null, customCategoryId: String? = null) {
         presetTodoCategory = category
+        presetCustomCategoryId = customCategoryId
         isNewTodoSheetOpen = true
     }
 
     fun closeNewTodoSheet() {
         isNewTodoSheetOpen = false
+    }
+
+    fun addCustomTodoCategory(label: String, colorHex: Long): CustomTodoCategory {
+        val trimmed = label.trim()
+        val existing = customTodoCategories.firstOrNull { it.label == trimmed }
+        val result = if (existing != null) {
+            val updated = existing.copy(colorHex = colorHex)
+            customTodoCategories = customTodoCategories.map { if (it.id == existing.id) updated else it }
+            updated
+        } else {
+            val created = CustomTodoCategory(
+                id = "custom-cat-${System.currentTimeMillis()}",
+                label = trimmed,
+                colorHex = colorHex
+            )
+            customTodoCategories = customTodoCategories + created
+            created
+        }
+        persist()
+        showToast("已添加自定义分类「$trimmed」✨")
+        return result
     }
 
     fun toggleTodo(id: String) {
@@ -157,25 +185,45 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
         persist()
     }
 
-    fun createTodo(title: String, date: String, time: String, category: TodoCategory, notes: String) {
-        val isToday = date == "2026-11-04" || date == "2026-04-18"
-        val isTomorrow = date == "2026-11-05" || date == "2026-04-19"
+    fun createTodo(
+        title: String,
+        date: String,
+        time: String,
+        category: TodoCategory,
+        notes: String,
+        customCategory: CustomTodoCategory? = null
+    ) {
+        val normalized = date.trim().replace("/", "-")
+        val isToday = normalized == "2026-11-04" || normalized == "2026-04-18" || normalized == "2024-04-18"
+        val isTomorrow = normalized == "2026-11-05" || normalized == "2026-04-19" || normalized == "2024-04-19"
         val group = when {
             isToday -> TodoGroup.TODAY
             isTomorrow -> TodoGroup.TOMORROW
             else -> TodoGroup.FUTURE
         }
+        val parsedDateLabel = if (!isToday && !isTomorrow) {
+            val parts = normalized.split("-")
+            if (parts.size == 3) {
+                val m = parts[1].toIntOrNull()?.toString() ?: parts[1]
+                val d = parts[2].toIntOrNull()?.toString() ?: parts[2]
+                "${m}月${d}日"
+            } else normalized.ifBlank { null }
+        } else null
+
         val newItem = TodoItem(
             id = "todo-${System.currentTimeMillis()}",
             title = title,
             timeRange = if (time.isNotBlank()) "$time 开始" else "全天规划",
-            dateLabel = if (!isToday && !isTomorrow && date.length >= 10) "${date.substring(5, 7)}月${date.substring(8, 10)}日" else null,
-            category = category,
+            dateLabel = parsedDateLabel,
+            category = if (customCategory != null) TodoCategory.OTHER else category,
             priority = TodoPriority.MID,
             completed = false,
             group = group,
             notes = notes.ifBlank { null },
-            showOnHome = group == TodoGroup.TODAY
+            showOnHome = group == TodoGroup.TODAY,
+            customCategoryId = customCategory?.id,
+            customCategoryLabel = customCategory?.label,
+            customCategoryColorHex = customCategory?.colorHex
         )
         todos = listOf(newItem) + todos
         persist()
@@ -665,6 +713,19 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                             put("group", t.group.name)
                             put("isFeatured", t.isFeatured)
                             put("showOnHome", t.showOnHome)
+                            put("notes", t.notes ?: "")
+                            put("customCategoryId", t.customCategoryId ?: "")
+                            put("customCategoryLabel", t.customCategoryLabel ?: "")
+                            put("customCategoryColorHex", t.customCategoryColorHex ?: 0L)
+                        })
+                    }
+                })
+                put("customTodoCategories", JSONArray().apply {
+                    customTodoCategories.forEach { cat ->
+                        put(JSONObject().apply {
+                            put("id", cat.id)
+                            put("label", cat.label)
+                            put("colorHex", cat.colorHex)
                         })
                     }
                 })
@@ -729,11 +790,29 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
                             completed = o.getBoolean("completed"),
                             group = TodoGroup.valueOf(o.getString("group")),
                             isFeatured = o.optBoolean("isFeatured", false),
-                            showOnHome = o.optBoolean("showOnHome", false)
+                            showOnHome = o.optBoolean("showOnHome", false),
+                            notes = o.optString("notes").ifBlank { null },
+                            customCategoryId = o.optString("customCategoryId").ifBlank { null },
+                            customCategoryLabel = o.optString("customCategoryLabel").ifBlank { null },
+                            customCategoryColorHex = o.optLong("customCategoryColorHex", 0L).takeIf { it != 0L }
                         )
                     )
                 }
                 if (list.isNotEmpty()) todos = list
+            }
+            root.optJSONArray("customTodoCategories")?.let { arr ->
+                val list = mutableListOf<CustomTodoCategory>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    list.add(
+                        CustomTodoCategory(
+                            id = o.getString("id"),
+                            label = o.getString("label"),
+                            colorHex = o.getLong("colorHex")
+                        )
+                    )
+                }
+                customTodoCategories = list
             }
             root.optJSONArray("journals")?.let { arr ->
                 val list = mutableListOf<JournalEntry>()
