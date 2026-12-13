@@ -269,7 +269,7 @@ object InitialData {
     val CALENDAR_MOOD_MAP: Map<String, Map<Int, CalendarMoodCell>> = mapOf(
         "2026-8" to mapOf(
             2 to CalendarMoodCell("🌧️", "雷阵雨后的旧书肆", "aug2"),
-            4 to CalendarMoodCell("😊", "《日记1》", "aug4", isFeatured = true, hasBolt = true),
+            4 to CalendarMoodCell("😊", "《日记1》", "aug4", isFeatured = true),
             12 to CalendarMoodCell("☕", "午后咖啡香", "aug4"),
             20 to CalendarMoodCell("☀️", "明朗晴空与散步", "aug4"),
             28 to CalendarMoodCell("✨", "夏末星光", "aug4")

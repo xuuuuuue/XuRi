@@ -44,7 +44,7 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
     var trashItems by mutableStateOf(InitialData.INITIAL_TRASH_ITEMS)
         private set
 
-    var journalView by mutableStateOf(JournalViewMode.MONTH)
+    var journalView by mutableStateOf(JournalViewMode.DAY)
         private set
 
     var selectedJournalId by mutableStateOf("aug4")
@@ -115,10 +115,13 @@ class JournalViewModel(application: Application) : AndroidViewModel(application)
 
     fun handleJournalFab() {
         val hasToday = journals.any { it.monthKey == "2026-8" && it.dayNum == 5 }
-        if (hasToday || journalView == JournalViewMode.MONTH || journalView == JournalViewMode.WEEK) {
+        if (hasToday) {
             isTodayExistsDialogOpen = true
         } else {
+            isDayEditing = true
             journalView = JournalViewMode.DAY
+            activeTab = TabId.JOURNAL
+            showToast("已进入今日日记创建页 ✍️")
         }
     }
 

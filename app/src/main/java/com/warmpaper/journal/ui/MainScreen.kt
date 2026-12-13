@@ -210,10 +210,8 @@ fun MainScreen(viewModel: JournalViewModel) {
                         isDayEditing = viewModel.isDayEditing,
                         onChangeView = viewModel::changeJournalView,
                         onOpenDetail = viewModel::openJournalDetail,
-                        onToggleDayEditing = {
-                            val it = false
-                            viewModel.isDayEditing = it
-                        },
+                        onJournalFabClick = viewModel::handleJournalFab,
+                        onToggleDayEditing = { viewModel.isDayEditing = it },
                         onUpdateDraft = { title, content, mood ->
                             if (title != null) viewModel.draftTitle = title
                             if (content != null) viewModel.draftContent = content

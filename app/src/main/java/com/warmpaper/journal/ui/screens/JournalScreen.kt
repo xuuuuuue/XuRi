@@ -8,15 +8,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.*
@@ -46,9 +44,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.warmpaper.journal.data.InitialData
+import com.warmpaper.journal.model.CalendarMoodCell
 import com.warmpaper.journal.model.JournalEntry
 import com.warmpaper.journal.model.JournalViewMode
 import com.warmpaper.journal.ui.theme.WarmColors
+import kotlinx.coroutines.launch
+import java.util.Calendar
 
 private data class MonthGridSpec(
     val key: String,
@@ -68,11 +69,33 @@ private data class WeekStripDay(
     val entryId: String? = null
 )
 
-private val MONTH_GRIDS = listOf(
-    MonthGridSpec("2026-8", "2026年 8月", listOf(27, 28, 29, 30, 31), 31, listOf(1, 2, 3, 4, 5, 6), todayDay = 5),
-    MonthGridSpec("2026-9", "2026年 9月", listOf(31), 30, listOf(1, 2, 3, 4)),
-    MonthGridSpec("2026-10", "2026年 10月", listOf(28, 29, 30), 31, listOf(1))
-)
+private fun buildYearMonthGrids(year: Int): List<MonthGridSpec> {
+    return (1..12).map { month ->
+        val cal = Calendar.getInstance().apply {
+            clear()
+            set(year, month - 1, 1)
+        }
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val leadingCount = (dow + 5) % 7
+        val prevCal = (cal.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
+        val prevDays = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val leadingDays = if (leadingCount > 0) {
+            ((prevDays - leadingCount + 1)..prevDays).toList()
+        } else emptyList()
+        val totalUsed = leadingCount + daysInMonth
+        val trailingCount = (7 - (totalUsed % 7)) % 7
+        val trailingDays = if (trailingCount > 0) (1..trailingCount).toList() else emptyList()
+        MonthGridSpec(
+            key = "$year-$month",
+            label = "${year}年 ${month}月",
+            leadingDays = leadingDays,
+            daysInMonth = daysInMonth,
+            trailingDays = trailingDays,
+            todayDay = if (year == 2026 && month == 8) 5 else null
+        )
+    }
+}
 
 private val WEEK_STRIP_DAYS = listOf(
     WeekStripDay("周一", "02", "☀️", "晴朗", hasDot = true, entryId = "nov2"),
@@ -105,6 +128,7 @@ fun JournalScreen(
     isDayEditing: Boolean,
     onChangeView: (JournalViewMode) -> Unit,
     onOpenDetail: (String) -> Unit,
+    onJournalFabClick: () -> Unit,
     onToggleDayEditing: (Boolean) -> Unit,
     onUpdateDraft: (String?, String?, String?) -> Unit,
     onUpdateDraftPhoto: (String?) -> Unit,
@@ -126,10 +150,33 @@ fun JournalScreen(
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var selectedYear by remember { mutableStateOf("2026") }
     var selectedMonth by remember { mutableIntStateOf(8) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showYearMenu by remember { mutableStateOf(false) }
+    var showMonthMenu by remember { mutableStateOf(false) }
+    var pendingMonthScrollTrigger by remember { mutableIntStateOf(0) }
+    var pendingWeekMonthScrollTrigger by remember { mutableIntStateOf(0) }
+
+    val recordedMonthsByYear = remember(entries) {
+        val allKeys = (entries.map { it.monthKey } + InitialData.CALENDAR_MOOD_MAP.keys).distinct()
+        allKeys
+            .mapNotNull { key ->
+                val parts = key.split("-")
+                val year = parts.getOrNull(0)
+                val month = parts.getOrNull(1)?.toIntOrNull()
+                if (year != null && month != null && month in 1..12) year to month else null
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, months) -> months.distinct().sorted() }
+    }
+    val recordedYears = remember(recordedMonthsByYear) {
+        recordedMonthsByYear.keys.sortedDescending().ifEmpty { listOf("2026") }
+    }
+    val recordedMonthsForSelectedYear = remember(recordedMonthsByYear, selectedYear) {
+        recordedMonthsByYear[selectedYear].orEmpty().ifEmpty { listOf(selectedMonth) }
+    }
 
     var customMoods by remember { mutableStateOf(INITIAL_MOODS) }
     var showCustomMoodDialog by remember { mutableStateOf(false) }
@@ -200,8 +247,146 @@ fun JournalScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        YearMonthPill(label = "$selectedYear 年") { showDatePicker = true }
-                        YearMonthPill(label = "$selectedMonth 月") { showDatePicker = true }
+                        Box {
+                            YearMonthPill(
+                                label = "$selectedYear 年",
+                                expanded = showYearMenu
+                            ) {
+                                showYearMenu = true
+                            }
+                            DropdownMenu(
+                                expanded = showYearMenu,
+                                onDismissRequest = { showYearMenu = false },
+                                modifier = Modifier
+                                    .background(WarmColors.SurfaceWhite)
+                                    .widthIn(min = 136.dp)
+                            ) {
+                                recordedYears.forEach { yr ->
+                                    val monthsForYr = recordedMonthsByYear[yr].orEmpty()
+                                    val isSelected = yr == selectedYear
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "$yr 年",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) WarmColors.CoffeePrimary else WarmColors.TextMain
+                                                )
+                                                Text(
+                                                    text = "${monthsForYr.size} 个月",
+                                                    fontSize = 11.sp,
+                                                    color = WarmColors.TextSecondary
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = WarmColors.CoffeePrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            showYearMenu = false
+                                            selectedYear = yr
+                                            val validMonths = recordedMonthsByYear[yr].orEmpty()
+                                            if (validMonths.isNotEmpty() && selectedMonth !in validMonths) {
+                                                selectedMonth = validMonths.first()
+                                            }
+                                            val targetKey = "$yr-$selectedMonth"
+                                            val hasMonthEntryInWeek = activeView == JournalViewMode.WEEK &&
+                                                    entries.any { it.monthKey == targetKey }
+                                            if (hasMonthEntryInWeek) {
+                                                pendingWeekMonthScrollTrigger++
+                                                onShowToast("已定位至 ${yr}年 ${selectedMonth}月 日记")
+                                            } else {
+                                                onChangeView(JournalViewMode.MONTH)
+                                                pendingMonthScrollTrigger++
+                                                onShowToast("已定位至 ${yr}年 ${selectedMonth}月")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
+                            YearMonthPill(
+                                label = "$selectedMonth 月",
+                                expanded = showMonthMenu
+                            ) {
+                                showMonthMenu = true
+                            }
+                            DropdownMenu(
+                                expanded = showMonthMenu,
+                                onDismissRequest = { showMonthMenu = false },
+                                modifier = Modifier
+                                    .background(WarmColors.SurfaceWhite)
+                                    .widthIn(min = 132.dp)
+                            ) {
+                                recordedMonthsForSelectedYear.forEach { m ->
+                                    val key = "$selectedYear-$m"
+                                    val baseDays = InitialData.CALENDAR_MOOD_MAP[key]?.keys.orEmpty()
+                                    val entryDays = entries.filter { it.monthKey == key }.mapNotNull { it.dayNum }.toSet()
+                                    val entryWithoutDayCount = entries.count { it.monthKey == key && it.dayNum == null }
+                                    val recordCount = (baseDays + entryDays).size + entryWithoutDayCount
+                                    val isSelected = m == selectedMonth
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "$m 月",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) WarmColors.CoffeePrimary else WarmColors.TextMain
+                                                )
+                                                Text(
+                                                    text = "$recordCount 篇",
+                                                    fontSize = 11.sp,
+                                                    color = WarmColors.TextSecondary
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = WarmColors.CoffeePrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            showMonthMenu = false
+                                            selectedMonth = m
+                                            val hasMonthEntryInWeek = activeView == JournalViewMode.WEEK &&
+                                                    entries.any { it.monthKey == key }
+                                            if (hasMonthEntryInWeek) {
+                                                pendingWeekMonthScrollTrigger++
+                                                onShowToast("已定位至 ${selectedYear}年 ${m}月 日记")
+                                            } else {
+                                                onChangeView(JournalViewMode.MONTH)
+                                                pendingMonthScrollTrigger++
+                                                onShowToast("已定位至 ${selectedYear}年 ${m}月")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Surface(shape = CircleShape, color = WarmColors.SurfaceContainerHighest) {
@@ -230,29 +415,48 @@ fun JournalScreen(
 
         when (activeView) {
             JournalViewMode.MONTH -> {
+                val monthGrids = remember(selectedYear) {
+                    buildYearMonthGrids(selectedYear.toIntOrNull() ?: 2026)
+                }
+                val monthListState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = (selectedMonth - 1).coerceIn(0, 11)
+                )
+
+                LaunchedEffect(selectedYear, pendingMonthScrollTrigger) {
+                    if (pendingMonthScrollTrigger > 0) {
+                        monthListState.animateScrollToItem((selectedMonth - 1).coerceIn(0, 11))
+                    }
+                }
+
                 LazyColumn(
+                    state = monthListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(MONTH_GRIDS.size) { idx ->
-                        val spec = MONTH_GRIDS[idx]
+                    items(monthGrids.size, key = { monthGrids[it].key }) { idx ->
+                        val spec = monthGrids[idx]
                         MonthCalendarCard(
                             spec = spec,
+                            entries = entries,
                             onDayClick = { day ->
-                                val cell = InitialData.CALENDAR_MOOD_MAP[spec.key]?.get(day)
-                                if (cell != null) {
-                                    onOpenDetail(cell.entryId)
+                                val baseCell = InitialData.CALENDAR_MOOD_MAP[spec.key]?.get(day)
+                                val entryForDay = entries.firstOrNull {
+                                    it.monthKey == spec.key && it.dayNum == day
+                                }
+                                if (entryForDay != null) {
+                                    onOpenDetail(entryForDay.id)
+                                } else if (baseCell != null) {
+                                    onOpenDetail(baseCell.entryId)
                                 } else if (day == spec.todayDay) {
-                                    onChangeView(JournalViewMode.DAY)
-                                    onShowToast("已切换至 8月5日 (今天)")
+                                    onJournalFabClick()
                                 } else {
                                     onShowToast("${spec.label}${day}日 暂无日记，点击今日可记一篇 ✨")
                                 }
                             }
                         )
                     }
-                    item { Spacer(modifier = Modifier.height(72.dp)) }
+                    item { Spacer(modifier = Modifier.height(140.dp)) }
                 }
             }
 
@@ -270,225 +474,256 @@ fun JournalScreen(
                     }
                 }
                 var selectedDay by remember { mutableStateOf("04") }
+                val weekListState = rememberLazyListState()
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Weekly Horizontal Quick-Strip
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = WarmColors.SurfaceWhite,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                WEEK_STRIP_DAYS.forEach { item ->
-                                    val selected = selectedDay == item.num
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                if (selected) WarmColors.SurfaceContainerLow else Color.Transparent
-                                            )
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(
-                                                        1.dp,
-                                                        WarmColors.AmberGold,
-                                                        RoundedCornerShape(10.dp)
-                                                    )
-                                                } else Modifier
-                                            )
-                                            .clickable {
-                                                selectedDay = item.num
-                                                if (item.entryId == null) {
-                                                    onChangeView(JournalViewMode.DAY)
-                                                }
-                                            }
-                                            .padding(vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = item.day,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (selected) WarmColors.CoffeePrimary else WarmColors.TextSecondary
-                                        )
-                                        Text(
-                                            text = item.num,
-                                            fontSize = 15.sp,
-                                            fontWeight = if (selected || item.hasDot) FontWeight.Bold else FontWeight.Medium,
-                                            color = when {
-                                                selected -> WarmColors.CoffeePrimary
-                                                item.hasDot -> WarmColors.TextMain
-                                                else -> WarmColors.TextPlaceholder
-                                            },
-                                            modifier = Modifier.padding(top = 2.dp)
-                                        )
-                                        Text(
-                                            text = item.emoji,
-                                            fontSize = 15.sp,
-                                            modifier = Modifier.padding(top = 3.dp)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 4.dp)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    when {
-                                                        selected -> WarmColors.AmberGold
-                                                        item.hasDot -> WarmColors.CoffeePrimary.copy(alpha = 0.4f)
-                                                        else -> Color.Transparent
-                                                    }
-                                                )
-                                        )
-                                    }
-                                }
-                            }
+                LaunchedEffect(pendingWeekMonthScrollTrigger) {
+                    if (pendingWeekMonthScrollTrigger > 0) {
+                        val targetKey = "$selectedYear-$selectedMonth"
+                        val idx = filtered.indexOfFirst { it.monthKey == targetKey }
+                        if (idx >= 0) {
+                            weekListState.animateScrollToItem(idx)
                         }
                     }
+                }
 
-                    // Timeline Stream Cards (已有记录的日记卡片)
-                    items(filtered.size, key = { filtered[it].id }) { idx ->
-                        val entry = filtered[idx]
-                        TimelineJournalRecordCard(
-                            entry = entry,
-                            isFirst = idx == 0,
-                            onClick = { onOpenDetail(entry.id) }
-                        )
-                    }
-
-                    // Blank Tomorrow Prompt
-                    item {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Pinned Weekly Horizontal Quick-Strip
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = WarmColors.SurfaceWhite,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = 6.dp)
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
+                            modifier = Modifier.padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.width(54.dp).padding(top = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "11-05",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = WarmColors.TextPlaceholder
-                                )
-                                Text(
-                                    text = "周四",
-                                    fontSize = 11.sp,
-                                    color = WarmColors.TextPlaceholder,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                                Text(
-                                    text = "⛅",
-                                    fontSize = 17.sp,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = WarmColors.SurfaceContainerLow.copy(alpha = 0.78f),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onChangeView(JournalViewMode.DAY) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.White,
-                                            shadowElevation = 1.dp,
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.EditNote,
-                                                    contentDescription = null,
-                                                    tint = WarmColors.CoffeePrimary,
-                                                    modifier = Modifier.size(20.dp)
+                            WEEK_STRIP_DAYS.forEach { item ->
+                                val selected = selectedDay == item.num
+                                val hasEntry = item.hasDot || entries.any {
+                                    it.monthKey == "2026-11" && it.dayNum == item.num.toIntOrNull()
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) WarmColors.SurfaceContainerLow else Color.Transparent
+                                        )
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(
+                                                    1.dp,
+                                                    WarmColors.AmberGold,
+                                                    RoundedCornerShape(10.dp)
                                                 )
+                                            } else Modifier
+                                        )
+                                        .clickable {
+                                            selectedDay = item.num
+                                            val targetIdx = filtered.indexOfFirst { entry ->
+                                                entry.id == item.entryId ||
+                                                        (entry.monthKey == "2026-11" && entry.dayNum == item.num.toIntOrNull())
+                                            }
+                                            if (targetIdx >= 0) {
+                                                coroutineScope.launch {
+                                                    weekListState.animateScrollToItem(targetIdx)
+                                                }
+                                            } else {
+                                                coroutineScope.launch {
+                                                    weekListState.animateScrollToItem(filtered.size)
+                                                }
+                                                if (item.num != "05") {
+                                                    onShowToast("11-${item.num} 暂无日记记录，点击下方卡片可新建 ✨")
+                                                }
                                             }
                                         }
-                                        Column {
-                                            Text(
-                                                text = "记录明天的生活感悟",
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = WarmColors.TextMain
+                                        .padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = item.day,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) WarmColors.CoffeePrimary else WarmColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = item.num,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (selected || hasEntry) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            selected -> WarmColors.CoffeePrimary
+                                            hasEntry -> WarmColors.TextMain
+                                            else -> WarmColors.TextPlaceholder
+                                        },
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                    Text(
+                                        text = item.emoji,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(top = 3.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    selected -> WarmColors.AmberGold
+                                                    hasEntry -> WarmColors.CoffeePrimary.copy(alpha = 0.4f)
+                                                    else -> Color.Transparent
+                                                }
                                             )
-                                            Text(
-                                                text = "静心记录每一个微小瞬间",
-                                                fontSize = 12.sp,
-                                                color = WarmColors.TextSecondary
-                                            )
-                                        }
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Outlined.Add,
-                                        contentDescription = null,
-                                        tint = WarmColors.TextPlaceholder,
-                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Bottom Journal Quote Card
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = WarmColors.SurfaceContainerLow.copy(alpha = 0.65f),
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                    LazyColumn(
+                        state = weekListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Timeline Stream Cards (已有记录的日记卡片)
+                        items(filtered.size, key = { filtered[it].id }) { idx ->
+                            val entry = filtered[idx]
+                            TimelineJournalRecordCard(
+                                entry = entry,
+                                isFirst = idx == 0,
+                                onClick = { onOpenDetail(entry.id) }
+                            )
+                        }
+
+                        // Blank Tomorrow Prompt
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.NaturePeople,
-                                    contentDescription = null,
-                                    tint = WarmColors.AmberGold,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "“文字是时间的琥珀，封存每一寸温暖。”",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = WarmColors.CoffeePrimary,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "本周已记录 ${entries.size} 篇 · 连续记录第 18 天",
-                                    fontSize = 12.sp,
-                                    color = WarmColors.TextSecondary
-                                )
+                                Column(
+                                    modifier = Modifier.width(54.dp).padding(top = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "11-05",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WarmColors.TextPlaceholder
+                                    )
+                                    Text(
+                                        text = "周四",
+                                        fontSize = 11.sp,
+                                        color = WarmColors.TextPlaceholder,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                    Text(
+                                        text = "⛅",
+                                        fontSize = 17.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = WarmColors.SurfaceContainerLow.copy(alpha = 0.78f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onChangeView(JournalViewMode.DAY) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.White,
+                                                shadowElevation = 1.dp,
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.EditNote,
+                                                        contentDescription = null,
+                                                        tint = WarmColors.CoffeePrimary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = "记录明天的生活感悟",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WarmColors.TextMain
+                                                )
+                                                Text(
+                                                    text = "静心记录每一个微小瞬间",
+                                                    fontSize = 12.sp,
+                                                    color = WarmColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Outlined.Add,
+                                            contentDescription = null,
+                                            tint = WarmColors.TextPlaceholder,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
 
-                    item { Spacer(modifier = Modifier.height(72.dp)) }
+                        // Bottom Journal Quote Card
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = WarmColors.SurfaceContainerLow.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.NaturePeople,
+                                        contentDescription = null,
+                                        tint = WarmColors.AmberGold,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "“文字是时间的琥珀，封存每一寸温暖。”",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WarmColors.CoffeePrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "本周已记录 ${entries.size} 篇 · 连续记录第 18 天",
+                                        fontSize = 12.sp,
+                                        color = WarmColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        item { Spacer(modifier = Modifier.height(160.dp)) }
+                    }
                 }
             }
 
@@ -1124,76 +1359,14 @@ fun JournalScreen(
             }
         )
     }
-
-    if (showDatePicker) {
-        AlertDialog(
-            onDismissRequest = { showDatePicker = false },
-            containerColor = WarmColors.SurfaceWhite,
-            title = { Text("选择年月", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("2024", "2025", "2026", "2027").forEach { yr ->
-                            FilterChip(
-                                selected = selectedYear == yr,
-                                onClick = { selectedYear = yr },
-                                label = { Text(yr) }
-                            )
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (row in 0..2) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (col in 1..4) {
-                                    val m = row * 4 + col
-                                    val active = selectedMonth == m
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (active) WarmColors.CoffeePrimary else WarmColors.SurfaceContainerLow,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable {
-                                                selectedMonth = m
-                                                showDatePicker = false
-                                                onChangeView(JournalViewMode.MONTH)
-                                                onShowToast("已定位至 ${selectedYear}年 ${m}月")
-                                            }
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(vertical = 8.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(
-                                                text = "${m}月",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (active) Color.White else WarmColors.TextMain
-                                            )
-                                            Text(
-                                                text = InitialData.MONTH_COUNTS[m] ?: "",
-                                                fontSize = 10.sp,
-                                                color = if (active) Color.White.copy(alpha = 0.85f) else WarmColors.TextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("关闭") }
-            }
-        )
-    }
 }
 
 @Composable
-private fun YearMonthPill(label: String, onClick: () -> Unit) {
+private fun YearMonthPill(
+    label: String,
+    expanded: Boolean = false,
+    onClick: () -> Unit
+) {
     Surface(
         shape = CircleShape,
         color = Color.White,
@@ -1206,14 +1379,36 @@ private fun YearMonthPill(label: String, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(text = label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
-            Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = WarmColors.CoffeePrimary, modifier = Modifier.size(16.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = WarmColors.CoffeePrimary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun MonthCalendarCard(spec: MonthGridSpec, onDayClick: (Int) -> Unit) {
-    val moodMap = InitialData.CALENDAR_MOOD_MAP[spec.key].orEmpty()
+private fun MonthCalendarCard(
+    spec: MonthGridSpec,
+    entries: List<JournalEntry>,
+    onDayClick: (Int) -> Unit
+) {
+    val baseMoodMap = InitialData.CALENDAR_MOOD_MAP[spec.key].orEmpty()
+    val entryMoodMap = entries
+        .filter { it.monthKey == spec.key && it.dayNum != null }
+        .associate { entry ->
+            entry.dayNum!! to CalendarMoodCell(
+                emoji = entry.mood,
+                title = entry.title,
+                entryId = entry.id,
+                isFeatured = false,
+                hasBolt = false
+            )
+        }
+    val moodMap = baseMoodMap + entryMoodMap
+
     val allCells: List<Pair<Int, Boolean>> =
         spec.leadingDays.map { it to false } +
                 (1..spec.daysInMonth).map { it to true } +
@@ -1231,9 +1426,20 @@ private fun MonthCalendarCard(spec: MonthGridSpec, onDayClick: (Int) -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = spec.label, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
-                Text(text = "${moodMap.size} 篇记录", fontSize = 12.sp, color = WarmColors.TextSecondary)
+                Text(
+                    text = spec.label,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmColors.CoffeePrimary
+                )
+                Text(
+                    text = "${moodMap.size} 篇记录",
+                    fontSize = 12.sp,
+                    color = WarmColors.TextSecondary
+                )
             }
+
+            HorizontalDivider(color = WarmColors.SurfaceContainer, thickness = 1.dp)
 
             Row(modifier = Modifier.fillMaxWidth()) {
                 listOf("一", "二", "三", "四", "五", "六", "日").forEach { d ->
@@ -1258,43 +1464,76 @@ private fun MonthCalendarCard(spec: MonthGridSpec, onDayClick: (Int) -> Unit) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .height(58.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    when {
-                                        cell?.isFeatured == true -> WarmColors.AmberSoft.copy(alpha = 0.45f)
-                                        isToday -> WarmColors.AmberGold.copy(alpha = 0.16f)
-                                        else -> Color.Transparent
-                                    }
+                                    if (isToday) WarmColors.AmberGold.copy(alpha = 0.09f) else Color.Transparent
                                 )
                                 .then(
-                                    if (isToday) Modifier.border(1.5.dp, WarmColors.AmberGold, RoundedCornerShape(12.dp))
-                                    else Modifier
+                                    if (isToday) {
+                                        Modifier.border(
+                                            1.8.dp,
+                                            WarmColors.AmberGold,
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                    } else Modifier
                                 )
-                                .clickable(enabled = inMonth) { onDayClick(dayNum) },
-                            contentAlignment = Alignment.Center
+                                .clickable(enabled = inMonth) { onDayClick(dayNum) }
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "$dayNum",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isToday || cell != null) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (inMonth) WarmColors.TextMain else WarmColors.TextPlaceholder.copy(alpha = 0.5f)
-                                )
-                                if (cell != null) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(text = cell.emoji, fontSize = 12.sp)
-                                        if (cell.hasBolt) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Bolt,
-                                                contentDescription = null,
-                                                tint = WarmColors.AmberAccent,
-                                                modifier = Modifier.size(11.dp)
-                                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Top
+                            ) {
+                                Row(
+                                    modifier = Modifier.height(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "$dayNum",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (inMonth) WarmColors.TextMain else WarmColors.TextPlaceholder.copy(alpha = 0.5f)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(3.dp))
+
+                                Box(
+                                    modifier = Modifier.size(28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (cell != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(WarmColors.SurfaceContainerLow),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(text = cell.emoji, fontSize = 14.5.sp)
+                                        }
+                                    } else if (isToday) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White,
+                                            border = BorderStroke(1.dp, WarmColors.AmberGold.copy(alpha = 0.45f)),
+                                            shadowElevation = 1.dp,
+                                            modifier = Modifier.size(25.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Add,
+                                                    contentDescription = "写今日日记",
+                                                    tint = WarmColors.CoffeePrimary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                } else if (isToday) {
-                                    Text(text = "+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
                                 }
                             }
                         }
