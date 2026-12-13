@@ -1,9 +1,11 @@
 package com.warmpaper.journal.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +48,7 @@ fun TodoScreen(
     var filterMode by remember { mutableStateOf(TodoFilterMode.ALL) }
     var homeDeleteMode by remember { mutableStateOf(false) }
     var catDeleteMode by remember { mutableStateOf(false) }
+    var expandedCategories by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val completedCount = todos.count { it.completed }
     val unfinishedCount = todos.size - completedCount
@@ -273,7 +276,7 @@ fun TodoScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "今日待办",
+                                    text = "今日待办时间轴",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF333333)
@@ -309,6 +312,8 @@ fun TodoScreen(
                         listOf(TodoCategory.STUDY, TodoCategory.LIFE, TodoCategory.WORK, TodoCategory.OTHER).forEach { cat ->
                             val catTasks = todos.filter { it.customCategoryId == null && it.category == cat }
                             if (catTasks.isNotEmpty() || cat == TodoCategory.STUDY || cat == TodoCategory.LIFE) {
+                                val catKey = cat.name
+                                val isExpanded = catKey in expandedCategories
                                 val (badgeBg, badgeText) = when (cat) {
                                     TodoCategory.STUDY -> Color(0xFFE3F2FD) to Color(0xFF1976D2)
                                     TodoCategory.LIFE -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
@@ -320,6 +325,14 @@ fun TodoScreen(
                                     badgeBg = badgeBg,
                                     badgeText = badgeText,
                                     tasks = catTasks,
+                                    isExpanded = isExpanded,
+                                    onToggleExpand = {
+                                        expandedCategories = if (isExpanded) {
+                                            expandedCategories - catKey
+                                        } else {
+                                            expandedCategories + catKey
+                                        }
+                                    },
                                     deleteMode = catDeleteMode,
                                     onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
                                     onAddCategoryTodo = { onOpenNewTodoSheet(cat, null) },
@@ -331,12 +344,21 @@ fun TodoScreen(
 
                         customCategories.forEach { customCat ->
                             val catTasks = todos.filter { it.customCategoryId == customCat.id }
+                            val isExpanded = customCat.id in expandedCategories
                             val accent = Color(customCat.colorHex)
                             CategoryCard(
                                 label = customCat.label,
                                 badgeBg = accent.copy(alpha = 0.14f),
                                 badgeText = accent,
                                 tasks = catTasks,
+                                isExpanded = isExpanded,
+                                onToggleExpand = {
+                                    expandedCategories = if (isExpanded) {
+                                        expandedCategories - customCat.id
+                                    } else {
+                                        expandedCategories + customCat.id
+                                    }
+                                },
                                 deleteMode = catDeleteMode,
                                 onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
                                 onAddCategoryTodo = { onOpenNewTodoSheet(null, customCat.id) },
@@ -654,21 +676,36 @@ private fun CategoryCard(
     badgeBg: Color,
     badgeText: Color,
     tasks: List<TodoItem>,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
     deleteMode: Boolean,
     onToggleDeleteMode: () -> Unit,
     onAddCategoryTodo: () -> Unit,
     onToggleTodo: (String) -> Unit,
     onDeleteTodo: (TodoItem) -> Unit
 ) {
+    val visibleTasks = if (isExpanded || tasks.size <= 3) tasks else tasks.take(3)
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = WarmColors.SurfaceWhite,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .padding(16.dp)
+                .animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = tasks.size > 3,
+                        onClick = onToggleExpand
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -685,7 +722,20 @@ private fun CategoryCard(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                     }
-                    Text(text = "${tasks.size} 项待办", fontSize = 11.sp, color = Color(0xFF888888))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(text = "${tasks.size} 项待办", fontSize = 11.sp, color = Color(0xFF888888))
+                        if (tasks.size > 3) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = if (isExpanded) "收起" else "展开全部",
+                                tint = Color(0xFF888888),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -719,7 +769,16 @@ private fun CategoryCard(
 
             HorizontalDivider(color = WarmColors.CoffeePrimary.copy(alpha = 0.08f))
 
-            tasks.forEach { task ->
+            if (visibleTasks.isEmpty()) {
+                Text(
+                    text = "暂无待办，点击右上角 + 添加",
+                    fontSize = 12.sp,
+                    color = WarmColors.TextPlaceholder,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+
+            visibleTasks.forEach { task ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = WarmColors.SurfaceBright,

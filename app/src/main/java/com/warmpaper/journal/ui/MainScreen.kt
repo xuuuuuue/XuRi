@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,18 +25,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.warmpaper.journal.R
 import com.warmpaper.journal.data.JournalViewModel
 import com.warmpaper.journal.model.*
 import com.warmpaper.journal.ui.screens.*
@@ -71,25 +70,12 @@ fun MainScreen(viewModel: JournalViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_app_logo),
-                                contentDescription = "日常手账 Logo",
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .shadow(2.dp, RoundedCornerShape(8.dp))
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
-                            Text(
-                                text = activeTab.title,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = WarmColors.Primary
-                            )
-                        }
+                        Text(
+                            text = activeTab.title,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WarmColors.Primary
+                        )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -1076,82 +1062,62 @@ private fun WarmBottomNavBar(
     activeTab: TabId,
     onSelectTab: (TabId) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = Color.White.copy(alpha = 0.96f),
-        shadowElevation = 8.dp
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.BottomCenter
     ) {
+        Surface(
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = Color.White.copy(alpha = 0.96f),
+            shadowElevation = 8.dp,
+            modifier = Modifier.matchParentSize()
+        ) {}
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(64.dp)
                 .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomNavTab(
                 label = "首页",
                 icon = if (activeTab == TabId.HOME) Icons.Filled.Cottage else Icons.Outlined.Cottage,
                 selected = activeTab == TabId.HOME,
-                onClick = { onSelectTab(TabId.HOME) }
+                onClick = { onSelectTab(TabId.HOME) },
+                modifier = Modifier.weight(1f)
             )
             BottomNavTab(
                 label = "日记",
                 icon = if (activeTab == TabId.JOURNAL) Icons.Filled.AutoStories else Icons.Outlined.AutoStories,
                 selected = activeTab == TabId.JOURNAL,
-                onClick = { onSelectTab(TabId.JOURNAL) }
+                onClick = { onSelectTab(TabId.JOURNAL) },
+                modifier = Modifier.weight(1f)
             )
 
-            // AI Assistant tab (highlighted golden orb when active)
-            if (activeTab == TabId.AI_CHAT) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .offset(y = (-8).dp)
-                        .clickable { onSelectTab(TabId.AI_CHAT) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(WarmColors.AmberGold.copy(alpha = 0.4f), WarmColors.AmberSoft, WarmColors.AmberGold)
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SmartToy,
-                            contentDescription = "AI助手",
-                            tint = WarmColors.CoffeePrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Text("AI助手", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = WarmColors.CoffeePrimary)
-                }
-            } else {
-                BottomNavTab(
-                    label = "AI助手",
-                    icon = Icons.Outlined.SmartToy,
-                    selected = false,
-                    onClick = { onSelectTab(TabId.AI_CHAT) }
-                )
-            }
+            BottomNavTab(
+                label = "AI助手",
+                icon = Icons.Outlined.SmartToy,
+                selected = activeTab == TabId.AI_CHAT,
+                isOrbHighlighted = activeTab == TabId.AI_CHAT,
+                onClick = { onSelectTab(TabId.AI_CHAT) },
+                modifier = Modifier.weight(1f)
+            )
 
             BottomNavTab(
                 label = "待办",
                 icon = if (activeTab == TabId.PLAN) Icons.Filled.CalendarToday else Icons.Outlined.CalendarToday,
                 selected = activeTab == TabId.PLAN,
-                onClick = { onSelectTab(TabId.PLAN) }
+                onClick = { onSelectTab(TabId.PLAN) },
+                modifier = Modifier.weight(1f)
             )
             BottomNavTab(
                 label = "我的",
                 icon = if (activeTab == TabId.PROFILE) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
                 selected = activeTab == TabId.PROFILE,
-                onClick = { onSelectTab(TabId.PROFILE) }
+                onClick = { onSelectTab(TabId.PROFILE) },
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -1162,26 +1128,79 @@ private fun BottomNavTab(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isOrbHighlighted: Boolean = false
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .widthIn(min = 56.dp)
+        modifier = modifier
             .height(48.dp)
-            .clickable { onClick() }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) WarmColors.CoffeePrimary else WarmColors.TextSecondary,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier.size(22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isOrbHighlighted) {
+                Box(
+                    modifier = Modifier
+                        .requiredSize(44.dp)
+                        .offset(y = (-10).dp)
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0x59FFC107),
+                                        Color(0x26FFE082),
+                                        Color.Transparent
+                                    ),
+                                    radius = size.maxDimension * 0.72f
+                                ),
+                                radius = size.maxDimension * 0.72f
+                            )
+                        }
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFFFF1BA),
+                                    Color(0xFFFFDD6E),
+                                    Color(0xFFFFC107)
+                                ),
+                                start = Offset(0f, Float.POSITIVE_INFINITY),
+                                end = Offset(Float.POSITIVE_INFINITY, 0f)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = WarmColors.Primary,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) WarmColors.CoffeePrimary else WarmColors.TextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             fontSize = 11.sp,
+            lineHeight = 14.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) WarmColors.CoffeePrimary else WarmColors.TextSecondary
         )
