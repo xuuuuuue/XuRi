@@ -1,11 +1,11 @@
-package com.warmpaper.journal.network
+package com.infinite.xuri.network
 
-import com.warmpaper.journal.BuildConfig
-import com.warmpaper.journal.model.ChatCardJournal
-import com.warmpaper.journal.model.ChatCardTodo
-import com.warmpaper.journal.model.ChatMessage
-import com.warmpaper.journal.model.TodoCategory
-import com.warmpaper.journal.model.TodoPriority
+import com.infinite.xuri.BuildConfig
+import com.infinite.xuri.model.ChatCardJournal
+import com.infinite.xuri.model.ChatCardTodo
+import com.infinite.xuri.model.ChatMessage
+import com.infinite.xuri.model.TodoCategory
+import com.infinite.xuri.model.TodoPriority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray

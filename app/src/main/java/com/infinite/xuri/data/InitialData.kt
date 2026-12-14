@@ -1,6 +1,6 @@
-package com.warmpaper.journal.data
+package com.infinite.xuri.data
 
-import com.warmpaper.journal.model.*
+import com.infinite.xuri.model.*
 
 object InitialData {
     const val AVATAR_HOME_URL =

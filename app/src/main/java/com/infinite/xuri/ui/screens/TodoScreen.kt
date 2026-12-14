@@ -1,4 +1,4 @@
-package com.warmpaper.journal.ui.screens
+package com.infinite.xuri.ui.screens
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -29,8 +29,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.warmpaper.journal.model.*
-import com.warmpaper.journal.ui.theme.WarmColors
+import com.infinite.xuri.model.*
+import com.infinite.xuri.ui.theme.WarmColors
 
 @Composable
 fun TodoScreen(

@@ -1,4 +1,4 @@
-package com.warmpaper.journal.model
+package com.infinite.xuri.model
 
 enum class TabId(val title: String) {
     HOME("首页"),

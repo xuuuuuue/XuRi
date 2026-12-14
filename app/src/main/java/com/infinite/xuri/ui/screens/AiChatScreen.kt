@@ -1,7 +1,6 @@
-package com.warmpaper.journal.ui.screens
+package com.infinite.xuri.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -26,8 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.warmpaper.journal.model.*
-import com.warmpaper.journal.ui.theme.WarmColors
+import com.infinite.xuri.model.*
+import com.infinite.xuri.ui.theme.WarmColors
 
 private val SUGGESTIONS = listOf(
     "💡" to "梳理今日待办",

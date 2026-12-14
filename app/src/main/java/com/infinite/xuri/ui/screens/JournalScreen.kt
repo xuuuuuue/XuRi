@@ -1,4 +1,4 @@
-package com.warmpaper.journal.ui.screens
+package com.infinite.xuri.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,11 +43,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.warmpaper.journal.data.InitialData
-import com.warmpaper.journal.model.CalendarMoodCell
-import com.warmpaper.journal.model.JournalEntry
-import com.warmpaper.journal.model.JournalViewMode
-import com.warmpaper.journal.ui.theme.WarmColors
+import com.infinite.xuri.data.InitialData
+import com.infinite.xuri.model.CalendarMoodCell
+import com.infinite.xuri.model.JournalEntry
+import com.infinite.xuri.model.JournalViewMode
+import com.infinite.xuri.ui.theme.WarmColors
 import kotlinx.coroutines.launch
 import java.util.Calendar
 

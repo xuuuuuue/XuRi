@@ -1,4 +1,4 @@
-package com.warmpaper.journal.data
+package com.infinite.xuri.data
 
 import android.app.Application
 import android.content.Context
@@ -7,8 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.warmpaper.journal.model.*
-import com.warmpaper.journal.network.AiChatClient
+import com.infinite.xuri.model.*
+import com.infinite.xuri.network.AiChatClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray

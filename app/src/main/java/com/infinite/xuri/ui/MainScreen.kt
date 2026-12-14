@@ -1,4 +1,4 @@
-package com.warmpaper.journal.ui
+package com.infinite.xuri.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -37,10 +36,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.warmpaper.journal.data.JournalViewModel
-import com.warmpaper.journal.model.*
-import com.warmpaper.journal.ui.screens.*
-import com.warmpaper.journal.ui.theme.WarmColors
+import com.infinite.xuri.data.JournalViewModel
+import com.infinite.xuri.model.*
+import com.infinite.xuri.ui.screens.*
+import com.infinite.xuri.ui.theme.WarmColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

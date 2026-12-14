@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.warmpaper.journal"
+    namespace = "com.infinite.xuri"
     compileSdk = 35
 
     defaultConfig {

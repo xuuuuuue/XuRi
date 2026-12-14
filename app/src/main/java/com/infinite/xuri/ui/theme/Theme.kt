@@ -1,4 +1,4 @@
-package com.warmpaper.journal.ui.theme
+package com.infinite.xuri.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme

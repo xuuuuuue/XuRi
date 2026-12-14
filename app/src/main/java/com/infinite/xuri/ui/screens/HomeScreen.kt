@@ -1,4 +1,4 @@
-package com.warmpaper.journal.ui.screens
+package com.infinite.xuri.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,11 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.warmpaper.journal.model.TodoCategory
-import com.warmpaper.journal.model.TodoItem
-import com.warmpaper.journal.model.TodoPriority
-import com.warmpaper.journal.model.UserProfile
-import com.warmpaper.journal.ui.theme.WarmColors
+import com.infinite.xuri.model.TodoCategory
+import com.infinite.xuri.model.TodoItem
+import com.infinite.xuri.model.TodoPriority
+import com.infinite.xuri.model.UserProfile
+import com.infinite.xuri.ui.theme.WarmColors
 
 @Composable
 fun HomeScreen(
