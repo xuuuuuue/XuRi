@@ -36,7 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.infinite.xuri.data.JournalViewModel
+import com.infinite.xuri.data.AppViewModel
 import com.infinite.xuri.model.*
 import com.infinite.xuri.ui.screens.*
 import com.infinite.xuri.ui.theme.WarmColors
@@ -47,7 +47,7 @@ import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(viewModel: JournalViewModel) {
+fun MainScreen(viewModel: AppViewModel) {
     val activeTab = viewModel.activeTab
     var isFabMenuOpen by remember { mutableStateOf(false) }
     var isNotificationsOpen by remember { mutableStateOf(false) }

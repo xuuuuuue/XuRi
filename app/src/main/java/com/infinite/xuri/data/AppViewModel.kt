@@ -17,7 +17,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class JournalViewModel(application: Application) : AndroidViewModel(application) {
+class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("warm_paper_journal_prefs", Context.MODE_PRIVATE)
 
     var activeTab by mutableStateOf(TabId.HOME)
