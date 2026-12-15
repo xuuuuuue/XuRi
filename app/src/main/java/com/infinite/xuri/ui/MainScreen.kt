@@ -306,7 +306,7 @@ fun MainScreen(viewModel: AppViewModel) {
         }
     }
 
-    // New/Edit Todo Bottom Sheet
+    // New/Edit todo Bottom Sheet
     val editingTodo = viewModel.editingTodo
     if (viewModel.isNewTodoSheetOpen || editingTodo != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
