@@ -58,7 +58,8 @@ fun HomeScreen(
     onUpdateInspirationLocation: (String?) -> Unit,
     onSaveInspirationDraft: () -> Unit,
     onTransferToJournal: () -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onEditTodo: (TodoItem) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -330,8 +331,14 @@ fun HomeScreen(
         // Home Tasks List
         items(displayTasks.size, key = { displayTasks[it].id }) { index ->
             val task = displayTasks[index]
-            HomeTodoRow(task = task, onToggle = { onToggleTodo(task.id) })
+            SwipeToEditTodoRow(
+                onEdit = { onEditTodo(task) },
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                HomeTodoRow(task = task, onToggle = { onToggleTodo(task.id) })
+            }
         }
+
 
         // Quick Inspiration Card
         item {

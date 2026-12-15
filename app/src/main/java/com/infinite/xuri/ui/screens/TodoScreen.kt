@@ -1,10 +1,15 @@
 package com.infinite.xuri.ui.screens
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,13 +29,22 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.infinite.xuri.model.*
 import com.infinite.xuri.ui.theme.WarmColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.Shape
 
 @Composable
 fun TodoScreen(
@@ -42,7 +56,8 @@ fun TodoScreen(
     onRequestDeleteTodo: (TodoItem) -> Unit,
     onMoveTodoUp: (String) -> Unit,
     onCycleTimelineStatus: (String) -> Unit,
-    onOpenNewTodoSheet: (TodoCategory?, String?) -> Unit
+    onOpenNewTodoSheet: (TodoCategory?, String?) -> Unit,
+    onEditTodo: (TodoItem) -> Unit
 ) {
     var viewMode by remember { mutableStateOf(TodoViewMode.HOME) }
     var filterMode by remember { mutableStateOf(TodoFilterMode.ALL) }
@@ -231,7 +246,8 @@ fun TodoScreen(
                                     deleteMode = homeDeleteMode,
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
-                                    onMoveUp = onMoveTodoUp
+                                    onMoveUp = onMoveTodoUp,
+                                    onEdit = onEditTodo
                                 )
                             }
                             if (tomorrowList.isNotEmpty()) {
@@ -242,7 +258,8 @@ fun TodoScreen(
                                     deleteMode = homeDeleteMode,
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
-                                    onMoveUp = onMoveTodoUp
+                                    onMoveUp = onMoveTodoUp,
+                                    onEdit = onEditTodo
                                 )
                             }
                             if (futureList.isNotEmpty()) {
@@ -253,7 +270,8 @@ fun TodoScreen(
                                     deleteMode = homeDeleteMode,
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
-                                    onMoveUp = onMoveTodoUp
+                                    onMoveUp = onMoveTodoUp,
+                                    onEdit = onEditTodo
                                 )
                             }
                         }
@@ -337,7 +355,8 @@ fun TodoScreen(
                                     onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
                                     onAddCategoryTodo = { onOpenNewTodoSheet(cat, null) },
                                     onToggleTodo = onToggleTodo,
-                                    onDeleteTodo = onRequestDeleteTodo
+                                    onDeleteTodo = onRequestDeleteTodo,
+                                    onEditTodo = onEditTodo
                                 )
                             }
                         }
@@ -363,7 +382,8 @@ fun TodoScreen(
                                 onToggleDeleteMode = { catDeleteMode = !catDeleteMode },
                                 onAddCategoryTodo = { onOpenNewTodoSheet(null, customCat.id) },
                                 onToggleTodo = onToggleTodo,
-                                onDeleteTodo = onRequestDeleteTodo
+                                onDeleteTodo = onRequestDeleteTodo,
+                                onEditTodo = onEditTodo
                             )
                         }
                     }
@@ -415,7 +435,8 @@ private fun TodoGroupSection(
     deleteMode: Boolean,
     onToggle: (String) -> Unit,
     onDelete: (TodoItem) -> Unit,
-    onMoveUp: (String) -> Unit
+    onMoveUp: (String) -> Unit,
+    onEdit: (TodoItem) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -433,78 +454,80 @@ private fun TodoGroupSection(
                 task.completed -> WarmColors.SurfaceBright.copy(alpha = 0.5f)
                 else -> WarmColors.SurfaceBright
             }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = bg,
-                border = if (task.isFeatured && !task.completed) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF2DE92)) else null,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            SwipeToEditTodoRow(onEdit = { onEdit(task) }) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = bg,
+                    border = if (task.isFeatured && !task.completed) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF2DE92)) else null,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .clickable { onToggle(task.id) },
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (task.completed) Color(0xFF51CF66) else Color(0xFF81756B),
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onToggle(task.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (task.completed) Color(0xFF51CF66) else Color(0xFF81756B),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = task.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (task.isFeatured) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
+                                    textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${task.dateLabel ?: task.timeRange} · ${task.displayCategoryLabel}",
+                                    fontSize = 11.sp,
+                                    color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
+                                )
+                            }
                         }
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = task.title,
-                                fontSize = 14.sp,
-                                fontWeight = if (task.isFeatured) FontWeight.Bold else FontWeight.Medium,
-                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
-                                textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${task.dateLabel ?: task.timeRange} · ${task.displayCategoryLabel}",
-                                fontSize = 11.sp,
-                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
-                            )
-                        }
-                    }
-
-                    if (deleteMode) {
-                        IconButton(
-                            onClick = { onDelete(task) },
-                            modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "删除",
-                                tint = WarmColors.ErrorRed,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    } else if (!task.completed) {
-                        IconButton(
-                            onClick = { onMoveUp(task.id) },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DragHandle,
-                                contentDescription = "上移",
-                                tint = WarmColors.OutlineVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (deleteMode) {
+                            IconButton(
+                                onClick = { onDelete(task) },
+                                modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "删除",
+                                    tint = WarmColors.ErrorRed,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else if (!task.completed) {
+                            IconButton(
+                                onClick = { onMoveUp(task.id) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DragHandle,
+                                    contentDescription = "上移",
+                                    tint = WarmColors.OutlineVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -682,7 +705,8 @@ private fun CategoryCard(
     onToggleDeleteMode: () -> Unit,
     onAddCategoryTodo: () -> Unit,
     onToggleTodo: (String) -> Unit,
-    onDeleteTodo: (TodoItem) -> Unit
+    onDeleteTodo: (TodoItem) -> Unit,
+    onEditTodo: (TodoItem) -> Unit
 ) {
     val visibleTasks = if (isExpanded || tasks.size <= 3) tasks else tasks.take(3)
     Surface(
@@ -779,57 +803,59 @@ private fun CategoryCard(
             }
 
             visibleTasks.forEach { task ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = WarmColors.SurfaceBright,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                SwipeToEditTodoRow(onEdit = { onEditTodo(task) }) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = WarmColors.SurfaceBright,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                modifier = Modifier.size(22.dp).clickable { onToggleTodo(task.id) },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                    contentDescription = null,
-                                    tint = if (task.completed) WarmColors.GreenCheck else Color(0xFF81756B),
-                                    modifier = Modifier.size(20.dp)
+                                Box(
+                                    modifier = Modifier.size(22.dp).clickable { onToggleTodo(task.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (task.completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (task.completed) WarmColors.GreenCheck else Color(0xFF81756B),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = task.dateLabel ?: task.timeRange,
+                                    fontSize = 12.sp,
+                                    color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
+                                )
+                                Text(
+                                    text = task.title,
+                                    fontSize = 14.sp,
+                                    color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
+                                    textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = task.dateLabel ?: task.timeRange,
-                                fontSize = 12.sp,
-                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF888888)
-                            )
-                            Text(
-                                text = task.title,
-                                fontSize = 14.sp,
-                                color = if (task.completed) WarmColors.TextPlaceholder else Color(0xFF333333),
-                                textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (deleteMode) {
-                            IconButton(
-                                onClick = { onDeleteTodo(task) },
-                                modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = "删除",
-                                    tint = WarmColors.ErrorRed,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                            if (deleteMode) {
+                                IconButton(
+                                    onClick = { onDeleteTodo(task) },
+                                    modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = "删除",
+                                        tint = WarmColors.ErrorRed,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -837,4 +863,126 @@ private fun CategoryCard(
             }
         }
     }
+}
+
+@Composable
+fun SwipeToEditTodoRow(
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(12.dp),
+    content: @Composable () -> Unit
+) {
+    val revealWidth = 88.dp
+    val revealPx = with(LocalDensity.current) { revealWidth.toPx() }
+    val scope = rememberCoroutineScope()
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+
+    val dragState = rememberDraggableState { delta ->
+        settleJob?.cancel()
+        offsetX = (offsetX + delta).coerceIn(-revealPx, 0f)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+    ) {
+        if (offsetX < 0f) {
+            Box(
+                modifier = Modifier.matchParentSize(),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(revealWidth)
+                        .background(WarmColors.CoffeePrimary)
+                        .clickable(onClickLabel = "编辑待办") {
+                            onEdit()
+                            settleJob?.cancel()
+                            settleJob = scope.launch {
+                                animate(
+                                    initialValue = offsetX,
+                                    targetValue = 0f,
+                                    animationSpec = tween(durationMillis = 180)
+                                ) { value, _ ->
+                                    offsetX = value
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = EditSquareIcon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "编辑",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Horizontal,
+                    onDragStarted = { settleJob?.cancel() },
+                    onDragStopped = { velocity ->
+                        settleJob?.cancel()
+                        val target = when {
+                            velocity < -600f -> -revealPx
+                            velocity > 600f -> 0f
+                            offsetX <= -revealPx * 0.42f -> -revealPx
+                            else -> 0f
+                        }
+                        settleJob = scope.launch {
+                            animate(
+                                initialValue = offsetX,
+                                targetValue = target,
+                                animationSpec = tween(durationMillis = 180)
+                            ) { value, _ ->
+                                offsetX = value
+                            }
+                        }
+                    }
+                )
+        ) {
+            content()
+        }
+    }
+}
+
+private val EditSquareIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "EditSquare",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 960f,
+        viewportHeight = 960f
+    )
+        .addGroup(translationY = 960f)
+        .addPath(
+            pathData = PathParser().parsePathString(
+                "M180-120q-24 0-42-18t-18-42v-600q0-24 18-42t42-18h405l-60 60H180v600h600v-348l60-60v408q0 24-18 42t-42 18H180Zm300-360ZM360-360v-170l382-382q9-9 20-13t22-4q11 0 22.32 4.5Q817.63-920 827-911l83 84q8.61 8.96 13.3 19.78 4.7 10.83 4.7 22.02 0 11.2-4.5 22.7T910-742L530-360H360Zm508-425-84-84 84 84ZM420-420h85l253-253-43-42-43-42-252 251v86Zm295-295-43-42 43 42 43 42-43-42Z"
+            ).toNodes(),
+            fill = SolidColor(Color.Black)
+        )
+        .clearGroup()
+        .build()
 }

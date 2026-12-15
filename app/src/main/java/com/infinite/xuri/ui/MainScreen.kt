@@ -197,7 +197,8 @@ fun MainScreen(viewModel: AppViewModel) {
                         onUpdateInspirationLocation = viewModel::updateHomeInspirationLocation,
                         onSaveInspirationDraft = viewModel::saveHomeInspirationDraft,
                         onTransferToJournal = viewModel::transferInspirationToJournal,
-                        onShowToast = viewModel::showToast
+                        onShowToast = viewModel::showToast,
+                        onEditTodo = viewModel::openEditTodoSheet
                     )
 
                     TabId.JOURNAL -> JournalScreen(
@@ -251,7 +252,8 @@ fun MainScreen(viewModel: AppViewModel) {
                         onRequestDeleteTodo = viewModel::requestDeleteTodo,
                         onMoveTodoUp = viewModel::moveTodoUp,
                         onCycleTimelineStatus = viewModel::cycleTimelineStatus,
-                        onOpenNewTodoSheet = viewModel::openNewTodoSheet
+                        onOpenNewTodoSheet = viewModel::openNewTodoSheet,
+                        onEditTodo = viewModel::openEditTodoSheet
                     )
 
                     TabId.PROFILE -> ProfileScreen(
@@ -304,20 +306,35 @@ fun MainScreen(viewModel: AppViewModel) {
         }
     }
 
-    // New Todo Bottom Sheet
-    if (viewModel.isNewTodoSheetOpen) {
+    // New/Edit Todo Bottom Sheet
+    val editingTodo = viewModel.editingTodo
+    if (viewModel.isNewTodoSheetOpen || editingTodo != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var title by remember { mutableStateOf("") }
-        var date by remember { mutableStateOf("2026/11/04") }
-        var time by remember { mutableStateOf("16:00") }
-        var selectedTagKey by remember(viewModel.presetTodoCategory, viewModel.presetCustomCategoryId) {
+        var title by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
+            mutableStateOf(editingTodo?.title.orEmpty())
+        }
+        var date by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
+            mutableStateOf(editingTodo?.let(::todoDateForEditSheet) ?: "2026/11/04")
+        }
+        var time by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
+            mutableStateOf(editingTodo?.let { todoStartTimeForEditSheet(it.timeRange) } ?: "16:00")
+        }
+        var selectedTagKey by remember(
+            editingTodo?.id,
+            viewModel.presetTodoCategory,
+            viewModel.presetCustomCategoryId
+        ) {
             mutableStateOf(
-                viewModel.presetCustomCategoryId
+                editingTodo?.customCategoryId
+                    ?: editingTodo?.category?.name
+                    ?: viewModel.presetCustomCategoryId
                     ?: viewModel.presetTodoCategory?.name
                     ?: TodoCategory.STUDY.name
             )
         }
-        var notes by remember { mutableStateOf("") }
+        var notes by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
+            mutableStateOf(editingTodo?.notes.orEmpty())
+        }
 
         var showDatePickerDialog by remember { mutableStateOf(false) }
         var showTimePickerDialog by remember { mutableStateOf(false) }
@@ -401,7 +418,7 @@ fun MainScreen(viewModel: AppViewModel) {
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "新建待办",
+                            text = if (editingTodo != null) "编辑待办" else "新建待办",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = WarmColors.Primary
@@ -774,14 +791,27 @@ fun MainScreen(viewModel: AppViewModel) {
                         } else {
                             val chosenCustom = viewModel.customTodoCategories.firstOrNull { it.id == selectedTagKey }
                             val chosenBuiltIn = TodoCategory.entries.firstOrNull { it.name == selectedTagKey } ?: TodoCategory.OTHER
-                            viewModel.createTodo(
-                                title = title.trim(),
-                                date = date.trim(),
-                                time = time.trim(),
-                                category = chosenBuiltIn,
-                                notes = notes.trim(),
-                                customCategory = chosenCustom
-                            )
+                            val target = editingTodo
+                            if (target == null) {
+                                viewModel.createTodo(
+                                    title = title.trim(),
+                                    date = date.trim(),
+                                    time = time.trim(),
+                                    category = chosenBuiltIn,
+                                    notes = notes.trim(),
+                                    customCategory = chosenCustom
+                                )
+                            } else {
+                                viewModel.updateTodo(
+                                    id = target.id,
+                                    title = title.trim(),
+                                    date = date.trim(),
+                                    time = time.trim(),
+                                    category = chosenBuiltIn,
+                                    notes = notes.trim(),
+                                    customCategory = chosenCustom
+                                )
+                            }
                             viewModel.closeNewTodoSheet()
                         }
                     },
@@ -795,7 +825,11 @@ fun MainScreen(viewModel: AppViewModel) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("确认创建待办", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (editingTodo != null) "保存修改" else "确认创建待办",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1094,7 +1128,6 @@ private fun WarmBottomNavBar(
                 onClick = { onSelectTab(TabId.JOURNAL) },
                 modifier = Modifier.weight(1f)
             )
-
             BottomNavTab(
                 label = "AI助手",
                 icon = Icons.Outlined.SmartToy,
@@ -1103,7 +1136,6 @@ private fun WarmBottomNavBar(
                 onClick = { onSelectTab(TabId.AI_CHAT) },
                 modifier = Modifier.weight(1f)
             )
-
             BottomNavTab(
                 label = "待办",
                 icon = if (activeTab == TabId.PLAN) Icons.Filled.CalendarToday else Icons.Outlined.CalendarToday,
@@ -1296,4 +1328,23 @@ private data class SelectableTodoTag(
     val baseOrder: Int
 )
 
+private fun todoDateForEditSheet(todo: TodoItem): String {
+    return when (todo.group) {
+        TodoGroup.TODAY -> "2026/11/04"
+        TodoGroup.TOMORROW -> "2026/11/05"
+        TodoGroup.FUTURE -> {
+            val match = todo.dateLabel?.let { Regex("(\\d{1,2})月(\\d{1,2})日").find(it) }
+            if (match != null) {
+                val month = match.groupValues[1].padStart(2, '0')
+                val day = match.groupValues[2].padStart(2, '0')
+                "2026/$month/$day"
+            } else {
+                "2026/11/06"
+            }
+        }
+    }
+}
 
+private fun todoStartTimeForEditSheet(timeRange: String): String {
+    return Regex("\\d{1,2}:\\d{2}").find(timeRange)?.value.orEmpty()
+}

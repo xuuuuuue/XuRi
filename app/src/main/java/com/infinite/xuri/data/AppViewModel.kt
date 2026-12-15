@@ -75,6 +75,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var isNewTodoSheetOpen by mutableStateOf(false)
         private set
 
+    var editingTodo by mutableStateOf<TodoItem?>(null)
+        private set
+
     var presetTodoCategory by mutableStateOf<TodoCategory?>(null)
         private set
 
@@ -143,13 +146,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNewTodoSheet(category: TodoCategory? = null, customCategoryId: String? = null) {
+        editingTodo = null
         presetTodoCategory = category
         presetCustomCategoryId = customCategoryId
         isNewTodoSheetOpen = true
     }
 
+    fun openEditTodoSheet(todo: TodoItem) {
+        editingTodo = todo
+        isNewTodoSheetOpen = false
+    }
+
     fun closeNewTodoSheet() {
         isNewTodoSheetOpen = false
+        editingTodo = null
     }
 
     fun addCustomTodoCategory(label: String, colorHex: Long): CustomTodoCategory {
@@ -193,22 +203,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         notes: String,
         customCategory: CustomTodoCategory? = null
     ) {
-        val normalized = date.trim().replace("/", "-")
-        val isToday = normalized == "2026-11-04" || normalized == "2026-04-18" || normalized == "2024-04-18"
-        val isTomorrow = normalized == "2026-11-05" || normalized == "2026-04-19" || normalized == "2024-04-19"
-        val group = when {
-            isToday -> TodoGroup.TODAY
-            isTomorrow -> TodoGroup.TOMORROW
-            else -> TodoGroup.FUTURE
-        }
-        val parsedDateLabel = if (!isToday && !isTomorrow) {
-            val parts = normalized.split("-")
-            if (parts.size == 3) {
-                val m = parts[1].toIntOrNull()?.toString() ?: parts[1]
-                val d = parts[2].toIntOrNull()?.toString() ?: parts[2]
-                "${m}月${d}日"
-            } else normalized.ifBlank { null }
-        } else null
+        val (group, parsedDateLabel) = resolveTodoDate(date)
 
         val newItem = TodoItem(
             id = "todo-${System.currentTimeMillis()}",
@@ -228,6 +223,64 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         todos = listOf(newItem) + todos
         persist()
         showToast("待办「$title」创建成功！🌿")
+    }
+
+    fun updateTodo(
+        id: String,
+        title: String,
+        date: String,
+        time: String,
+        category: TodoCategory,
+        notes: String,
+        customCategory: CustomTodoCategory? = null
+    ) {
+        val (group, parsedDateLabel) = resolveTodoDate(date)
+        todos = todos.map { item ->
+            if (item.id != id) {
+                item
+            } else {
+                val currentStart = Regex("\\d{1,2}:\\d{2}").find(item.timeRange)?.value
+                val updatedTimeRange = when {
+                    time.isBlank() -> "全天规划"
+                    currentStart == time -> item.timeRange
+                    else -> "$time 开始"
+                }
+                item.copy(
+                    title = title,
+                    timeRange = updatedTimeRange,
+                    dateLabel = parsedDateLabel,
+                    category = if (customCategory != null) TodoCategory.OTHER else category,
+                    group = group,
+                    notes = notes.ifBlank { null },
+                    showOnHome = if (group == item.group) item.showOnHome else group == TodoGroup.TODAY,
+                    customCategoryId = customCategory?.id,
+                    customCategoryLabel = customCategory?.label,
+                    customCategoryColorHex = customCategory?.colorHex
+                )
+            }
+        }
+        persist()
+        showToast("待办「$title」已更新 ✨")
+    }
+
+    private fun resolveTodoDate(date: String): Pair<TodoGroup, String?> {
+        val normalized = date.trim().replace("/", "-")
+        val isToday = normalized == "2026-11-04" || normalized == "2026-04-18" || normalized == "2024-04-18"
+        val isTomorrow = normalized == "2026-11-05" || normalized == "2026-04-19" || normalized == "2024-04-19"
+        val group = when {
+            isToday -> TodoGroup.TODAY
+            isTomorrow -> TodoGroup.TOMORROW
+            else -> TodoGroup.FUTURE
+        }
+        val parsedDateLabel = if (!isToday && !isTomorrow) {
+            val parts = normalized.split("-")
+            if (parts.size == 3) {
+                val m = parts[1].toIntOrNull()?.toString() ?: parts[1]
+                val d = parts[2].toIntOrNull()?.toString() ?: parts[2]
+                "${m}月${d}日"
+            } else normalized.ifBlank { null }
+        } else null
+        return group to parsedDateLabel
     }
 
     fun requestDeleteTodo(todo: TodoItem) {
