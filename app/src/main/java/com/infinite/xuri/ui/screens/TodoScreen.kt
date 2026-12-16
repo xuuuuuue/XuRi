@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,10 +45,12 @@ import androidx.compose.ui.unit.sp
 import com.infinite.xuri.model.*
 import com.infinite.xuri.ui.theme.WarmColors
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Shape
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TodoScreen(
     todos: List<TodoItem>,
@@ -57,13 +62,24 @@ fun TodoScreen(
     onMoveTodoUp: (String) -> Unit,
     onCycleTimelineStatus: (String) -> Unit,
     onOpenNewTodoSheet: (TodoCategory?, String?) -> Unit,
-    onEditTodo: (TodoItem) -> Unit
+    onEditTodo: (TodoItem) -> Unit,
+    focusTodoId: String? = null,
+    onFocusConsumed: () -> Unit = {}
 ) {
     var viewMode by remember { mutableStateOf(TodoViewMode.HOME) }
     var filterMode by remember { mutableStateOf(TodoFilterMode.ALL) }
     var homeDeleteMode by remember { mutableStateOf(false) }
     var catDeleteMode by remember { mutableStateOf(false) }
     var expandedCategories by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // AI 卡片跳转定位：切回待办首页并滚动到对应待办项
+    LaunchedEffect(focusTodoId) {
+        if (focusTodoId != null) {
+            viewMode = TodoViewMode.HOME
+            filterMode = TodoFilterMode.ALL
+            if (todos.none { it.id == focusTodoId }) onFocusConsumed()
+        }
+    }
 
     val completedCount = todos.count { it.completed }
     val unfinishedCount = todos.size - completedCount
@@ -247,7 +263,9 @@ fun TodoScreen(
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
                                     onMoveUp = onMoveTodoUp,
-                                    onEdit = onEditTodo
+                                    onEdit = onEditTodo,
+                                    focusTodoId = focusTodoId,
+                                    onFocusConsumed = onFocusConsumed
                                 )
                             }
                             if (tomorrowList.isNotEmpty()) {
@@ -259,7 +277,9 @@ fun TodoScreen(
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
                                     onMoveUp = onMoveTodoUp,
-                                    onEdit = onEditTodo
+                                    onEdit = onEditTodo,
+                                    focusTodoId = focusTodoId,
+                                    onFocusConsumed = onFocusConsumed
                                 )
                             }
                             if (futureList.isNotEmpty()) {
@@ -271,7 +291,9 @@ fun TodoScreen(
                                     onToggle = onToggleTodo,
                                     onDelete = onRequestDeleteTodo,
                                     onMoveUp = onMoveTodoUp,
-                                    onEdit = onEditTodo
+                                    onEdit = onEditTodo,
+                                    focusTodoId = focusTodoId,
+                                    onFocusConsumed = onFocusConsumed
                                 )
                             }
                         }
@@ -427,6 +449,7 @@ private fun TodoStatCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TodoGroupSection(
     dotColor: Color,
@@ -436,7 +459,9 @@ private fun TodoGroupSection(
     onToggle: (String) -> Unit,
     onDelete: (TodoItem) -> Unit,
     onMoveUp: (String) -> Unit,
-    onEdit: (TodoItem) -> Unit
+    onEdit: (TodoItem) -> Unit,
+    focusTodoId: String? = null,
+    onFocusConsumed: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -454,7 +479,21 @@ private fun TodoGroupSection(
                 task.completed -> WarmColors.SurfaceBright.copy(alpha = 0.5f)
                 else -> WarmColors.SurfaceBright
             }
-            SwipeToEditTodoRow(onEdit = { onEdit(task) }) {
+            key(task.id) {
+                val isFocusTarget = task.id == focusTodoId
+                val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                LaunchedEffect(focusTodoId) {
+                    if (isFocusTarget) {
+                        delay(180)
+                        bringIntoViewRequester.bringIntoView()
+                        delay(150)
+                        onFocusConsumed()
+                    }
+                }
+                SwipeToEditTodoRow(
+                    onEdit = { onEdit(task) },
+                    modifier = if (isFocusTarget) Modifier.bringIntoViewRequester(bringIntoViewRequester) else Modifier
+                ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = bg,
@@ -530,6 +569,7 @@ private fun TodoGroupSection(
                             }
                         }
                     }
+                }
                 }
             }
         }

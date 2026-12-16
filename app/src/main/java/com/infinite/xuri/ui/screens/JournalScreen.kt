@@ -127,6 +127,7 @@ fun JournalScreen(
     draftLocation: String?,
     isDayEditing: Boolean,
     onChangeView: (JournalViewMode) -> Unit,
+    startEditing: Boolean = false,
     onOpenDetail: (String) -> Unit,
     onJournalFabClick: () -> Unit,
     onToggleDayEditing: (Boolean) -> Unit,
@@ -1291,6 +1292,7 @@ fun JournalScreen(
                 if (selectedEntry != null) {
                     JournalDetailScreen(
                         entry = selectedEntry,
+                        startEditing = startEditing,
                         onBack = { onChangeView(JournalViewMode.MONTH) },
                         onUpdate = onUpdateEntry,
                         onDelete = onDeleteEntry,
@@ -1754,6 +1756,7 @@ private fun TimelineJournalRecordCard(
 @Composable
 private fun JournalDetailScreen(
     entry: JournalEntry,
+    startEditing: Boolean = false,
     onBack: () -> Unit,
     onUpdate: (
         id: String,
@@ -1772,7 +1775,7 @@ private fun JournalDetailScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    var isEditing by remember(entry.id) { mutableStateOf(false) }
+    var isEditing by remember(entry.id, startEditing) { mutableStateOf(startEditing) }
     var editTitle by remember(entry.id) { mutableStateOf(entry.title) }
     var editContent by remember(entry.id) { mutableStateOf(entry.content) }
     var isBookmarked by remember(entry.id) { mutableStateOf(false) }

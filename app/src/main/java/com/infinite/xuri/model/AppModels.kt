@@ -63,12 +63,20 @@ data class TodoItem(
     val title: String,
     val timeRange: String,
     val dateLabel: String? = null,
+    /** 待办日期 ISO yyyy-MM-dd（对应后端 todo_date，用于排序与冲突检测）。 */
+    val todoDate: String? = null,
+    /** 开始/结束时间 ISO 本地时间（对应后端 start_at / end_at，全天待办为空）。 */
+    val startAt: String? = null,
+    val endAt: String? = null,
+    val allDay: Boolean = false,
     val category: TodoCategory,
     val priority: TodoPriority,
     val completed: Boolean,
+    val status: TodoStatus = if (completed) TodoStatus.COMPLETED else TodoStatus.PENDING,
     val group: TodoGroup,
     val isFeatured: Boolean = false,
     val notes: String? = null,
+    val location: String? = null,
     val showOnHome: Boolean = false,
     val customCategoryId: String? = null,
     val customCategoryLabel: String? = null,
@@ -117,12 +125,14 @@ data class ChatCardTodo(
     val title: String,
     val timeSlot: String,
     val category: TodoCategory,
-    val priority: TodoPriority
+    val priority: TodoPriority,
+    val id: String? = null
 )
 
 data class ChatCardJournal(
     val title: String,
-    val excerpt: String
+    val excerpt: String,
+    val id: String? = null
 )
 
 data class ChatMessage(
