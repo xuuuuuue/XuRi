@@ -655,6 +655,12 @@ private fun TodoGroupSection(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.5.dp)
+                                                .clip(CircleShape)
+                                                .background(priorityColor)
+                                        )
                                         Text(
                                             text = task.title,
                                             fontSize = 14.sp,
@@ -664,12 +670,6 @@ private fun TodoGroupSection(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.5.dp)
-                                                .clip(CircleShape)
-                                                .background(priorityColor)
                                         )
                                     }
 
@@ -1050,6 +1050,12 @@ private fun CategoryCard(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(priorityColor)
+                                        )
                                         Text(
                                             text = task.title,
                                             fontSize = 14.sp,
@@ -1059,12 +1065,6 @@ private fun CategoryCard(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(priorityColor)
                                         )
                                     }
                                     Row(

@@ -1,9 +1,12 @@
 package com.infinite.xuri.ui.screens
 
-import android.content.Intent
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,6 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
+import coil.request.ImageRequest
+import com.infinite.xuri.data.location.DeviceLocationHelper
 import com.infinite.xuri.model.TodoCategory
 import com.infinite.xuri.model.TodoGroup
 import com.infinite.xuri.model.TodoItem
@@ -45,6 +51,7 @@ import com.infinite.xuri.model.UserProfile
 import com.infinite.xuri.model.formatChineseFullDate
 import com.infinite.xuri.model.solarTermForDate
 import com.infinite.xuri.ui.theme.WarmColors
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
@@ -66,21 +73,23 @@ fun HomeScreen(
     onEditTodo: (TodoItem) -> Unit
 ) {
     val context = LocalContext.current
+    var isLaunchingPhotoPicker by remember { mutableStateOf(false) }
+    val lastPhotoMemoryKeyRef = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        isLaunchingPhotoPicker = false
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
             onUpdateInspirationPhoto(uri.toString())
             onShowToast("已添加灵感配图 📷")
         }
     }
+
+    val (isLocating, requestRealLocation) = rememberDeviceLocationRequester(
+        onLocationResolved = onUpdateInspirationLocation,
+        onShowToast = onShowToast
+    )
 
     val today = remember { LocalDate.now() }
     val solarTerm = remember(today) { solarTermForDate(today) }
@@ -475,73 +484,116 @@ fun HomeScreen(
                         }
                     }
 
-                    if (inspirationPhotoUrl != null || inspirationLocation != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (inspirationPhotoUrl != null) {
-                                Box(modifier = Modifier.size(68.dp)) {
-                                    AsyncImage(
-                                        model = inspirationPhotoUrl,
-                                        contentDescription = "灵感配图",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .border(
-                                                1.dp,
-                                                WarmColors.CoffeePrimary.copy(alpha = 0.15f),
-                                                RoundedCornerShape(12.dp)
-                                            )
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.58f))
-                                            .clickable { onUpdateInspirationPhoto(null) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "移除图片",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = tween(180))
+                    ) {
+                        if (inspirationPhotoUrl != null || inspirationLocation != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (inspirationPhotoUrl != null) {
+                                    val photoRequest = remember(inspirationPhotoUrl) {
+                                        ImageRequest.Builder(context)
+                                            .data(inspirationPhotoUrl)
+                                            .size(256)
+                                            .apply {
+                                                lastPhotoMemoryKeyRef[0]?.let { placeholderMemoryCacheKey(it) }
+                                            }
+                                            .build()
+                                    }
+                                    Box(modifier = Modifier.size(68.dp)) {
+                                        AsyncImage(
+                                            model = photoRequest,
+                                            contentDescription = "灵感配图",
+                                            contentScale = ContentScale.Crop,
+                                            onSuccess = { result ->
+                                                lastPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .border(
+                                                    1.dp,
+                                                    WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                                    RoundedCornerShape(12.dp)
+                                                )
                                         )
+                                        Surface(
+                                            onClick = {
+                                                lastPhotoMemoryKeyRef[0] = null
+                                                onUpdateInspirationPhoto(null)
+                                            },
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(20.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "移除图片",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            }
 
-                            if (inspirationLocation != null) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = WarmColors.SurfaceContainerLow
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                if (inspirationLocation != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = WarmColors.SurfaceContainerLow
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.LocationOn,
-                                            contentDescription = null,
-                                            tint = WarmColors.CoffeePrimary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = inspirationLocation,
-                                            fontSize = 11.sp,
-                                            color = WarmColors.CoffeePrimary
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocationOn,
+                                                contentDescription = null,
+                                                tint = WarmColors.CoffeePrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = inspirationLocation,
+                                                fontSize = 11.sp,
+                                                color = WarmColors.CoffeePrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+
+                    val photoBtnColor by animateColorAsState(
+                        targetValue = when {
+                            isLaunchingPhotoPicker -> WarmColors.SurfaceContainerLow
+                            inspirationPhotoUrl != null -> WarmColors.AmberSoft.copy(alpha = 0.5f)
+                            else -> WarmColors.CanvasCream
+                        },
+                        animationSpec = tween(160),
+                        label = "photoBtnColor"
+                    )
+                    val locationBtnColor by animateColorAsState(
+                        targetValue = when {
+                            isLocating -> WarmColors.SurfaceContainerLow
+                            inspirationLocation != null -> WarmColors.AmberSoft.copy(alpha = 0.5f)
+                            else -> WarmColors.CanvasCream
+                        },
+                        animationSpec = tween(160),
+                        label = "locationBtnColor"
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -550,14 +602,23 @@ fun HomeScreen(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
+                                onClick = {
+                                    if (!isLaunchingPhotoPicker) {
+                                        isLaunchingPhotoPicker = true
+                                        runCatching {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }.onFailure {
+                                            isLaunchingPhotoPicker = false
+                                            onShowToast("无法打开相册，请稍后重试")
+                                        }
+                                    }
+                                },
+                                enabled = !isLaunchingPhotoPicker,
                                 shape = CircleShape,
-                                color = if (inspirationPhotoUrl != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
-                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
-                                modifier = Modifier.clickable {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
+                                color = photoBtnColor,
+                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -580,31 +641,40 @@ fun HomeScreen(
                             }
 
                             Surface(
+                                onClick = {
+                                    if (inspirationLocation != null) {
+                                        onUpdateInspirationLocation(null)
+                                        onShowToast("已取消位置标记")
+                                    } else {
+                                        requestRealLocation()
+                                    }
+                                },
+                                enabled = !isLocating,
                                 shape = CircleShape,
-                                color = if (inspirationLocation != null) WarmColors.AmberSoft.copy(alpha = 0.5f) else WarmColors.CanvasCream,
-                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
-                                modifier = Modifier.clickable {
-                                    val nextLocation = if (inspirationLocation == null) "梧桐路 · 浅野咖啡" else null
-                                    onUpdateInspirationLocation(nextLocation)
-                                    onShowToast(
-                                        if (nextLocation != null) "已获取当前位置：$nextLocation 📍"
-                                        else "已取消位置标记"
-                                    )
-                                }
+                                color = locationBtnColor,
+                                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.LocationOn,
-                                        contentDescription = null,
-                                        tint = WarmColors.CoffeePrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    if (isLocating) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.6.dp,
+                                            color = WarmColors.CoffeePrimary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.LocationOn,
+                                            contentDescription = null,
+                                            tint = WarmColors.CoffeePrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = "定位",
+                                        text = if (isLocating) "定位中..." else "定位",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = WarmColors.CoffeePrimary
@@ -730,8 +800,14 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(priorityColor)
+                        )
                         Text(
                             text = task.title,
                             fontSize = 13.5.sp,
@@ -741,12 +817,6 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(6.5.dp)
-                                .clip(CircleShape)
-                                .background(priorityColor)
                         )
                     }
                     Row(
@@ -779,4 +849,99 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+internal fun rememberDeviceLocationRequester(
+    onLocationResolved: (String) -> Unit,
+    onShowToast: (String) -> Unit
+): Pair<Boolean, () -> Unit> {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isLocating by remember { mutableStateOf(false) }
+    var showRationaleDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+
+    val startLocate: () -> Unit = {
+        if (!isLocating) {
+            isLocating = true
+            scope.launch {
+                val result = DeviceLocationHelper.fetchCurrentAddress(context)
+                isLocating = false
+                result.onSuccess { address ->
+                    onLocationResolved(address)
+                    onShowToast("已获取当前位置：$address 📍")
+                }.onFailure { err ->
+                    onShowToast(err.message ?: "获取当前位置失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            startLocate()
+        } else if (!DeviceLocationHelper.shouldShowPermissionRationale(context)) {
+            showSettingsDialog = true
+        } else {
+            onShowToast("未授予定位权限，暂无法获取当前位置")
+        }
+    }
+
+    val requestLocation: () -> Unit = {
+        when {
+            isLocating -> Unit
+            DeviceLocationHelper.hasLocationPermission(context) -> startLocate()
+            DeviceLocationHelper.shouldShowPermissionRationale(context) -> showRationaleDialog = true
+            else -> permissionLauncher.launch(DeviceLocationHelper.LOCATION_PERMISSIONS)
+        }
+    }
+
+    if (showRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showRationaleDialog = false },
+            containerColor = WarmColors.SurfaceWhite,
+            title = { Text("位置权限说明", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+            text = { Text("需要获取手机位置权限，才能通过定位服务读取当前城市与街道地址并添加到记录中。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRationaleDialog = false
+                        permissionLauncher.launch(DeviceLocationHelper.LOCATION_PERMISSIONS)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                ) { Text("去授权") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRationaleDialog = false }) { Text("暂不") }
+            }
+        )
+    }
+
+    if (showSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingsDialog = false },
+            containerColor = WarmColors.SurfaceWhite,
+            title = { Text("开启位置权限", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+            text = { Text("定位权限已被拒绝或关闭，请在系统应用设置中开启「位置信息」权限后再试。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSettingsDialog = false
+                        DeviceLocationHelper.openAppLocationSettings(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                ) { Text("去设置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSettingsDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    return isLocating to requestLocation
 }

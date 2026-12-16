@@ -24,8 +24,13 @@ import com.infinite.xuri.data.repository.remote.RemoteJournalRepository
 import com.infinite.xuri.data.repository.remote.RemoteTodoRepository
 import com.google.gson.Gson
 import com.infinite.xuri.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -152,6 +157,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 本次会话中由 AI 新建（而非编辑已有）的日记 id，用于区分日记卡片的「新建」与「编辑」跳转。 */
     private val aiCreatedJournalIds = mutableSetOf<String>()
+
+    private var persistDebounceJob: Job? = null
+    private val persistMutex = Mutex()
+    private var persistSequence = 0L
+    private var latestWrittenSequence = 0L
+    private var latestInspirationPhotoRequestId = 0L
 
     init {
         loadFromPrefs()
@@ -519,10 +530,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (homeInspirationSaved) {
             homeInspirationSaved = false
         }
-        persist()
+        persist(delayMs = 260L)
     }
 
     fun updateHomeInspirationPhoto(photoUrl: String?) {
+        val requestId = ++latestInspirationPhotoRequestId
         if (photoUrl == null) {
             homeInspirationPhotoUrl = null
             if (homeInspirationSaved) {
@@ -531,12 +543,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             persist()
             return
         }
+        // 先立即展示选中图片，避免等待文件拷贝完成造成 UI 卡顿或无响应
+        homeInspirationPhotoUrl = photoUrl
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
+        persist()
         viewModelScope.launch {
-            homeInspirationPhotoUrl = imageStore.persistLocal(photoUrl) ?: photoUrl
-            if (homeInspirationSaved) {
-                homeInspirationSaved = false
+            val persisted = imageStore.persistLocal(photoUrl)
+            if (requestId == latestInspirationPhotoRequestId &&
+                persisted != null &&
+                persisted != homeInspirationPhotoUrl
+            ) {
+                homeInspirationPhotoUrl = persisted
+                persist()
             }
-            persist()
         }
     }
 
@@ -1500,54 +1521,87 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun persist() {
-        runCatching {
-            val root = JSONObject().apply {
-                put("cacheMode", if (useMockData) "mock" else "remote")
-                put("profile", JSONObject().apply {
-                    put("name", profile.name)
-                    put("handle", profile.handle)
-                    put("badge", profile.badge)
-                    put("motto", profile.motto)
-                    put("avatarUrl", profile.avatarUrl)
-                    put("streakDays", profile.streakDays)
-                })
-                put("todos", JSONArray().apply {
-                    todos.forEach { put(todoToJson(it)) }
-                })
-                put("customTodoCategories", JSONArray().apply {
-                    customTodoCategories.forEach { cat ->
-                        put(JSONObject().apply {
-                            put("id", cat.id)
-                            put("label", cat.label)
-                            put("colorHex", cat.colorHex)
-                        })
-                    }
-                })
-                put("journals", JSONArray().apply {
-                    journals.forEach { put(journalToJson(it)) }
-                })
-                put("trashItems", JSONArray().apply {
-                    trashItems.forEach { item ->
-                        put(JSONObject().apply {
-                            put("id", item.id)
-                            put("type", item.type.name)
-                            put("title", item.title)
-                            put("daysLeft", item.daysLeft)
-                            item.originalTodo?.let { put("originalTodo", todoToJson(it)) }
-                            item.originalJournal?.let { put("originalJournal", journalToJson(it)) }
-                        })
-                    }
-                })
-                put("homeInspiration", JSONObject().apply {
-                    put("date", java.time.LocalDate.now().toString())
-                    put("text", homeInspirationText)
-                    put("photoUrl", homeInspirationPhotoUrl ?: "")
-                    put("location", homeInspirationLocation ?: "")
-                    put("saved", homeInspirationSaved)
-                })
+    private fun persist(delayMs: Long = 0L) {
+        persistDebounceJob?.cancel()
+        if (delayMs > 0L) {
+            persistDebounceJob = viewModelScope.launch {
+                delay(delayMs)
+                enqueuePersistSnapshot()
             }
-            prefs.edit().putString("state_v1", root.toString()).apply()
+        } else {
+            enqueuePersistSnapshot()
+        }
+    }
+
+    private fun enqueuePersistSnapshot() {
+        val seq = ++persistSequence
+        val snapshotProfile = profile
+        val snapshotTodos = todos
+        val snapshotCategories = customTodoCategories
+        val snapshotJournals = journals
+        val snapshotTrash = trashItems
+        val snapshotInspDate = java.time.LocalDate.now().toString()
+        val snapshotInspText = homeInspirationText
+        val snapshotInspPhoto = homeInspirationPhotoUrl
+        val snapshotInspLoc = homeInspirationLocation
+        val snapshotInspSaved = homeInspirationSaved
+        val snapshotUseMock = useMockData
+
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                persistMutex.withLock {
+                    if (seq <= latestWrittenSequence) return@withLock
+                    runCatching {
+                        val root = JSONObject().apply {
+                            put("cacheMode", if (snapshotUseMock) "mock" else "remote")
+                            put("profile", JSONObject().apply {
+                                put("name", snapshotProfile.name)
+                                put("handle", snapshotProfile.handle)
+                                put("badge", snapshotProfile.badge)
+                                put("motto", snapshotProfile.motto)
+                                put("avatarUrl", snapshotProfile.avatarUrl)
+                                put("streakDays", snapshotProfile.streakDays)
+                            })
+                            put("todos", JSONArray().apply {
+                                snapshotTodos.forEach { put(todoToJson(it)) }
+                            })
+                            put("customTodoCategories", JSONArray().apply {
+                                snapshotCategories.forEach { cat ->
+                                    put(JSONObject().apply {
+                                        put("id", cat.id)
+                                        put("label", cat.label)
+                                        put("colorHex", cat.colorHex)
+                                    })
+                                }
+                            })
+                            put("journals", JSONArray().apply {
+                                snapshotJournals.forEach { put(journalToJson(it)) }
+                            })
+                            put("trashItems", JSONArray().apply {
+                                snapshotTrash.forEach { item ->
+                                    put(JSONObject().apply {
+                                        put("id", item.id)
+                                        put("type", item.type.name)
+                                        put("title", item.title)
+                                        put("daysLeft", item.daysLeft)
+                                        item.originalTodo?.let { put("originalTodo", todoToJson(it)) }
+                                        item.originalJournal?.let { put("originalJournal", journalToJson(it)) }
+                                    })
+                                }
+                            })
+                            put("homeInspiration", JSONObject().apply {
+                                put("date", snapshotInspDate)
+                                put("text", snapshotInspText)
+                                put("photoUrl", snapshotInspPhoto ?: "")
+                                put("location", snapshotInspLoc ?: "")
+                                put("saved", snapshotInspSaved)
+                            })
+                        }
+                        prefs.edit().putString("state_v1", root.toString()).commit()
+                        latestWrittenSequence = seq
+                    }
+                }
+            }
         }
     }
 

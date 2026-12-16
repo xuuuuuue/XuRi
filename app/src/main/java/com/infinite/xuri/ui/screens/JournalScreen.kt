@@ -224,6 +224,11 @@ fun JournalScreen(
         }
     }
 
+    val (isDayLocating, requestRealDayLocation) = rememberDeviceLocationRequester(
+        onLocationResolved = onUpdateDraftLocation,
+        onShowToast = onShowToast
+    )
+
     val selectedEntry = entries.firstOrNull { it.id == selectedEntryId } ?: entries.firstOrNull()
 
     Column(
@@ -1197,13 +1202,13 @@ fun JournalScreen(
                                         }
 
                                         Row(
-                                            modifier = Modifier.clickable {
-                                                val next = if (draftLocation == null) "梧桐路 · 浅野咖啡" else null
-                                                onUpdateDraftLocation(next)
-                                                onShowToast(
-                                                    if (next != null) "已自动获取当前位置：$next 📍"
-                                                    else "已移除位置信息"
-                                                )
+                                            modifier = Modifier.clickable(enabled = !isDayLocating) {
+                                                if (draftLocation != null) {
+                                                    onUpdateDraftLocation(null)
+                                                    onShowToast("已移除位置信息")
+                                                } else {
+                                                    requestRealDayLocation()
+                                                }
                                             },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1215,7 +1220,7 @@ fun JournalScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                text = "定位",
+                                                text = if (isDayLocating) "定位中..." else "定位",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = WarmColors.CoffeePrimary
