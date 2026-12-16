@@ -211,6 +211,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         draftPhotoUrl = viewModel.draftPhotoUrl,
                         draftLocation = viewModel.draftLocation,
                         isDayEditing = viewModel.isDayEditing,
+                        streakDays = viewModel.profile.streakDays,
                         onChangeView = viewModel::changeJournalView,
                         startEditing = viewModel.journalStartEditing,
                         onOpenDetail = { id -> viewModel.openJournalDetail(id) },
@@ -317,7 +318,9 @@ fun MainScreen(viewModel: AppViewModel) {
             mutableStateOf(editingTodo?.title.orEmpty())
         }
         var date by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
-            mutableStateOf(editingTodo?.let(::todoDateForEditSheet) ?: "2026/11/04")
+            mutableStateOf(
+                editingTodo?.let(::todoDateForEditSheet) ?: formatSlashDate(java.time.LocalDate.now())
+            )
         }
         var startTime by remember(editingTodo?.id, viewModel.isNewTodoSheetOpen) {
             mutableStateOf(
@@ -1082,17 +1085,65 @@ fun MainScreen(viewModel: AppViewModel) {
         )
     }
 
+    // Inspiration Transfer -> Today Journal Exists Reminder Dialog
+    if (viewModel.isInspirationTodayExistsDialogOpen) {
+        val todayEntry = viewModel.todayJournalEntry()
+        val hasInspiration = viewModel.homeInspirationText.isNotBlank() ||
+                viewModel.homeInspirationPhotoUrl != null ||
+                viewModel.homeInspirationLocation != null
+        AlertDialog(
+            onDismissRequest = viewModel::dismissInspirationTodayExistsDialog,
+            containerColor = WarmColors.CanvasCream,
+            title = { Text("今日已有日记提醒", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+            text = {
+                val titlePart = todayEntry?.title?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: ""
+                Text(
+                    if (hasInspiration) {
+                        "今天已创建日记${titlePart}。是否前往今日日记编辑页并导入当前灵感内容？"
+                    } else {
+                        "今天已创建日记${titlePart}，是否前往今日日记编辑页？"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::confirmTransferInspirationToJournal,
+                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                ) { Text(if (hasInspiration) "导入并编辑" else "前往编辑") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissInspirationTodayExistsDialog) { Text("取消") }
+            }
+        )
+    }
+
     // Notifications Dialog
     if (isNotificationsOpen) {
+        val today = java.time.LocalDate.now()
+        val solarTerm = solarTermForDate(today)
+        val nextTodayTodo = viewModel.todos.firstOrNull {
+            it.group == TodoGroup.TODAY && !it.completed && it.status != TodoStatus.CANCELLED
+        }
         AlertDialog(
             onDismissRequest = { isNotificationsOpen = false },
             containerColor = WarmColors.SurfaceWhite,
             title = { Text("今日提醒与节气推送", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("• 霜降第十候：今日微风宜人，宜泡一壶热茶梳理待办事项。", fontSize = 13.sp)
-                    Text("• 连续记录第 ${viewModel.profile.streakDays} 天达成！", fontSize = 13.sp)
-                    Text("• 日程提醒：产品体验与设计评审（15:00）", fontSize = 13.sp)
+                    Text("• ${solarTerm.name}${solarTerm.houLabel}：${solarTerm.advice}", fontSize = 13.sp)
+                    if (viewModel.profile.streakDays > 0) {
+                        Text("• 连续记录第 ${viewModel.profile.streakDays} 天达成！", fontSize = 13.sp)
+                    } else {
+                        Text("• 今日份的手账空白页正等待你落笔。", fontSize = 13.sp)
+                    }
+                    Text(
+                        text = if (nextTodayTodo != null) {
+                            "• 日程提醒：${nextTodayTodo.title}（${nextTodayTodo.timeRange}）"
+                        } else {
+                            "• 今日暂无待办提醒，保持舒展的节奏即可 ✨"
+                        },
+                        fontSize = 13.sp
+                    )
                 }
             },
             confirmButton = {
@@ -1371,17 +1422,20 @@ private fun todoDateForEditSheet(todo: TodoItem): String {
     todo.todoDate?.takeIf { it.isNotBlank() }?.let { iso ->
         return iso.replace("-", "/")
     }
+    val today = java.time.LocalDate.now()
     return when (todo.group) {
-        TodoGroup.TODAY -> "2026/11/04"
-        TodoGroup.TOMORROW -> "2026/11/05"
+        TodoGroup.TODAY -> formatSlashDate(today)
+        TodoGroup.TOMORROW -> formatSlashDate(today.plusDays(1))
+        TodoGroup.YESTERDAY -> formatSlashDate(today.minusDays(1))
         TodoGroup.FUTURE -> {
             val match = todo.dateLabel?.let { Regex("(\\d{1,2})月(\\d{1,2})日").find(it) }
             if (match != null) {
-                val month = match.groupValues[1].padStart(2, '0')
-                val day = match.groupValues[2].padStart(2, '0')
-                "2026/$month/$day"
+                val month = match.groupValues[1].toIntOrNull() ?: today.monthValue
+                val day = match.groupValues[2].toIntOrNull() ?: today.dayOfMonth
+                val resolved = runCatching { java.time.LocalDate.of(today.year, month, day) }.getOrNull()
+                formatSlashDate(resolved ?: today.plusDays(2))
             } else {
-                "2026/11/06"
+                formatSlashDate(today.plusDays(2))
             }
         }
     }

@@ -55,16 +55,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var activeTab by mutableStateOf(TabId.HOME)
         private set
 
-    var profile by mutableStateOf(InitialData.INITIAL_PROFILE)
+    var profile by mutableStateOf(
+        if (useMockData) InitialData.INITIAL_PROFILE else InitialData.INITIAL_PROFILE.copy(streakDays = 0)
+    )
         private set
 
-    var todos by mutableStateOf(InitialData.INITIAL_TODOS)
+    var todos by mutableStateOf(if (useMockData) InitialData.INITIAL_TODOS else emptyList())
         private set
 
-    var timelineNodes by mutableStateOf(InitialData.INITIAL_TIMELINE_NODES)
+    var timelineNodes by mutableStateOf(if (useMockData) InitialData.INITIAL_TIMELINE_NODES else emptyList())
         private set
 
-    var journals by mutableStateOf(InitialData.INITIAL_JOURNALS)
+    var journals by mutableStateOf(if (useMockData) InitialData.INITIAL_JOURNALS else emptyList())
         private set
 
     var chatSessions by mutableStateOf<List<ChatSession>>(emptyList())
@@ -73,13 +75,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var activeChatId by mutableStateOf("")
         private set
 
-    var trashItems by mutableStateOf(InitialData.INITIAL_TRASH_ITEMS)
+    var trashItems by mutableStateOf(if (useMockData) InitialData.INITIAL_TRASH_ITEMS else emptyList())
         private set
 
     var journalView by mutableStateOf(JournalViewMode.DAY)
         private set
 
-    var selectedJournalId by mutableStateOf("aug4")
+    var selectedJournalId by mutableStateOf(if (useMockData) "aug4" else "")
         private set
 
     var draftTitle by mutableStateOf("")
@@ -137,6 +139,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var isTodayExistsDialogOpen by mutableStateOf(false)
         private set
 
+    var isInspirationTodayExistsDialogOpen by mutableStateOf(false)
+        private set
+
+    fun todayJournalEntry(): JournalEntry? = journals.firstOrNull { isTodayJournal(it) }
+
     var hasUnreadNotifications by mutableStateOf(true)
 
     // 尚未发过消息的新对话：仅前端持有 UUID 草稿，不预先写 Room，首发 /xuri/chat 时由后端建会话
@@ -171,6 +178,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             journalRepository.getAll(currentUserId).onSuccess {
                 journals = it
+                if (selectedJournalId.isBlank() || journals.none { j -> j.id == selectedJournalId }) {
+                    selectedJournalId = journals.firstOrNull()?.id.orEmpty()
+                }
+                profile = profile.copy(streakDays = computeJournalStreakDays(it))
                 persist()
             }
         }
@@ -207,7 +218,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleJournalFab() {
-        val hasToday = journals.any { it.monthKey == "2026-8" && it.dayNum == 5 }
+        val hasToday = journals.any { isTodayJournal(it) }
         if (hasToday) {
             isTodayExistsDialogOpen = true
         } else {
@@ -224,6 +235,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmEnterDayEditor() {
         isTodayExistsDialogOpen = false
+        val todayEntry = journals.firstOrNull { isTodayJournal(it) }
+        if (todayEntry != null && draftTitle.isBlank() && draftContent.isBlank()) {
+            draftTitle = todayEntry.title
+            draftContent = todayEntry.content
+            draftMood = todayEntry.moodTag.removePrefix("心情 · ").ifBlank { draftMood }
+            draftPhotoUrl = todayEntry.photoUrl
+            draftLocation = todayEntry.location.ifBlank { null }
+        }
         isDayEditing = true
         journalView = JournalViewMode.DAY
         activeTab = TabId.JOURNAL
@@ -407,23 +426,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resolveTodoDate(date: String): Pair<TodoGroup, String?> {
         val normalized = normalizeTodoDate(date) ?: date.trim().replace("/", "-")
+        val parsed = runCatching { java.time.LocalDate.parse(normalized) }.getOrNull()
         val today = java.time.LocalDate.now()
-        val isToday = normalized == today.toString() ||
-                normalized == "2026-11-04" || normalized == "2026-04-18" || normalized == "2024-04-18"
-        val isTomorrow = normalized == today.plusDays(1).toString() ||
-                normalized == "2026-11-05" || normalized == "2026-04-19" || normalized == "2024-04-19"
         val group = when {
-            isToday -> TodoGroup.TODAY
-            isTomorrow -> TodoGroup.TOMORROW
+            parsed == today -> TodoGroup.TODAY
+            parsed == today.plusDays(1) -> TodoGroup.TOMORROW
+            parsed != null && parsed < today -> TodoGroup.YESTERDAY
             else -> TodoGroup.FUTURE
         }
-        val parsedDateLabel = if (!isToday && !isTomorrow) {
-            val parts = normalized.split("-")
-            if (parts.size == 3) {
-                val m = parts[1].toIntOrNull()?.toString() ?: parts[1]
-                val d = parts[2].toIntOrNull()?.toString() ?: parts[2]
-                "${m}月${d}日"
-            } else normalized.ifBlank { null }
+        val parsedDateLabel = if (parsed != today && parsed != today.plusDays(1)) {
+            parsed?.let { "${it.monthValue}月${it.dayOfMonth}日" } ?: normalized.ifBlank { null }
         } else null
         return group to parsedDateLabel
     }
@@ -462,15 +474,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun moveTodoUp(id: String) {
         val idx = todos.indexOfFirst { it.id == id }
         if (idx <= 0) return
+        val item = todos[idx]
+        val prevIdx = (idx - 1 downTo 0).firstOrNull { todos[it].group == item.group } ?: return
         val mutable = todos.toMutableList()
-        val item = mutable.removeAt(idx)
-        mutable.add(idx - 1, item)
-        todos = sortTodosForDisplay(mutable)
+        mutable.removeAt(idx)
+        mutable.add(prevIdx, item)
+        todos = mutable
         persist()
-        showToast("已调整待办顺序")
+        showToast("已调整待办顺序（仅本地展示顺序）")
     }
 
     fun cycleTimelineStatus(nodeId: String) {
+        val realTodo = todos.firstOrNull { it.id == nodeId }
+        if (realTodo != null) {
+            val next = realTodo.status.next()
+            val updated = realTodo.copy(
+                status = next,
+                completed = next == TodoStatus.COMPLETED
+            )
+            viewModelScope.launch {
+                todoRepository.update(currentUserId, updated)
+                    .onSuccess { item ->
+                        todos = sortTodosForDisplay(todos.map { if (it.id == nodeId) item else it })
+                        persist()
+                        showToast("${item.title} · 已更新为「${item.status.label}」")
+                    }
+                    .onFailure { showToast("更新待办状态失败：${it.message}") }
+            }
+            return
+        }
         timelineNodes = timelineNodes.map { node ->
             if (node.id != nodeId) node
             else {
@@ -487,6 +519,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (homeInspirationSaved) {
             homeInspirationSaved = false
         }
+        persist()
     }
 
     fun updateHomeInspirationPhoto(photoUrl: String?) {
@@ -529,15 +562,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun transferInspirationToJournal() {
+        val todayEntry = journals.firstOrNull { isTodayJournal(it) }
+        if (todayEntry != null) {
+            isInspirationTodayExistsDialogOpen = true
+            return
+        }
+        executeInspirationTransferToJournal(todayEntry = null)
+    }
+
+    fun dismissInspirationTodayExistsDialog() {
+        isInspirationTodayExistsDialogOpen = false
+    }
+
+    fun confirmTransferInspirationToJournal() {
+        isInspirationTodayExistsDialogOpen = false
+        executeInspirationTransferToJournal(todayEntry = journals.firstOrNull { isTodayJournal(it) })
+    }
+
+    private fun executeInspirationTransferToJournal(todayEntry: JournalEntry?) {
         val trimmedContent = homeInspirationText.trim()
         val hasAnyInput = trimmedContent.isNotEmpty() ||
                 homeInspirationPhotoUrl != null ||
                 homeInspirationLocation != null
 
+        if (todayEntry != null) {
+            if (draftTitle.isBlank()) draftTitle = todayEntry.title
+            if (draftContent.isBlank()) draftContent = todayEntry.content
+            val entryMood = todayEntry.moodTag.removePrefix("心情 · ").trim()
+            if (entryMood.isNotBlank()) draftMood = entryMood
+            if (draftPhotoUrl == null) draftPhotoUrl = todayEntry.photoUrl
+            if (draftLocation.isNullOrBlank() && todayEntry.location.isNotBlank()) {
+                draftLocation = todayEntry.location
+            }
+        }
+
         if (trimmedContent.isNotEmpty()) {
             draftContent = when {
                 draftContent.isBlank() -> trimmedContent
-                draftContent.trim() == trimmedContent -> draftContent
+                draftContent.trim() == trimmedContent || draftContent.contains(trimmedContent) -> draftContent
                 else -> "${draftContent.trimEnd()}\n$trimmedContent"
             }
         }
@@ -558,9 +620,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             homeInspirationLocation = null
             homeInspirationSaved = false
             persist()
-            showToast("已将首页灵感导入今日日记编辑页 ✨")
+            showToast(
+                if (todayEntry != null) "今日已有日记，已将首页灵感导入编辑页 ✨"
+                else "已将首页灵感导入今日日记编辑页 ✨"
+            )
         } else {
-            showToast("已进入今日日记编辑页 ✍️")
+            showToast(
+                if (todayEntry != null) "已进入今日日记编辑页 ✍️"
+                else "已进入今日日记创建页 ✍️"
+            )
         }
     }
 
@@ -596,10 +664,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         location: String?,
         finish: Boolean
     ) {
+        val today = java.time.LocalDate.now()
+        val solarTerm = solarTermForDate(today)
+        val shortMonthDay = formatShortMonthDay(today)
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val finalTitle = title.ifBlank { "8月5日 温暖手账" }
+        val finalTitle = title.ifBlank { "$shortMonthDay 温暖手账" }
         val finalContent = content.ifBlank { "今日安静地度过了充实的一天，感谢自己留下的这一刻文字。" }
-        val existing = journals.firstOrNull { it.monthKey == "2026-8" && it.dayNum == 5 }
+        val existing = journals.firstOrNull { isTodayJournal(it) }
 
         viewModelScope.launch {
             // 本地图片统一保存私有目录 file:// 路径用于预览
@@ -615,7 +686,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     tags = listOf("今日日记", moodLabel),
                     location = location ?: existing.location,
                     photoUrl = resolvedPhotoUrl,
-                    photoCaption = if (resolvedPhotoUrl != null) "8月5日 个人手账配图" else null,
+                    photoCaption = if (resolvedPhotoUrl != null) "$shortMonthDay 个人手账配图" else null,
                     photoMeta = if (resolvedPhotoUrl != null) "本地相册上传" else null,
                     photoCount = if (resolvedPhotoUrl != null) 1 else 0
                 )
@@ -623,20 +694,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 JournalEntry(
                     id = "day-${System.currentTimeMillis()}",
                     title = finalTitle,
-                    date = "2026年 8月 5日 星期三",
-                    shortDate = "08-05",
-                    monthKey = "2026-8",
-                    dayNum = 5,
+                    date = formatJournalDate(today),
+                    shortDate = formatMmDd(today),
+                    monthKey = "${today.year}-${today.monthValue}",
+                    dayNum = today.dayOfMonth,
                     weekdayLabel = "今天",
                     time = hhmm,
                     mood = moodEmoji,
                     moodTag = "心情 · $moodLabel",
-                    weatherTag = "☀️ 晴朗 28℃",
+                    weatherTag = solarTerm.weatherLabel,
                     tags = listOf("今日日记", moodLabel),
                     content = finalContent,
                     location = location ?: "书房 · 静心斋",
                     photoUrl = resolvedPhotoUrl,
-                    photoCaption = if (resolvedPhotoUrl != null) "8月5日 个人手账配图" else null,
+                    photoCaption = if (resolvedPhotoUrl != null) "$shortMonthDay 个人手账配图" else null,
                     photoMeta = if (resolvedPhotoUrl != null) "本地相册上传" else null,
                     photoCount = if (resolvedPhotoUrl != null) 1 else 0
                 )
@@ -652,6 +723,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     journals.map { if (it.id == saved.id) saved else it }
                 } else {
                     listOf(saved) + journals
+                }
+                if (!useMockData) {
+                    profile = profile.copy(streakDays = computeJournalStreakDays(journals))
                 }
                 persist()
                 if (finish) {
@@ -705,6 +779,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             journalRepository.delete(currentUserId, entry.id)
                 .onSuccess {
                     journals = journals.filterNot { it.id == entry.id }
+                    if (!useMockData) {
+                        profile = profile.copy(streakDays = computeJournalStreakDays(journals))
+                    }
                     trashItems = listOf(
                         TrashItem(
                             id = "trash-journal-${System.currentTimeMillis()}",
@@ -1130,10 +1207,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val exists = todos.any { it.title == card.title && !it.completed }
         if (!exists) {
+            val todayIso = java.time.LocalDate.now().toString()
             val newTodo = TodoItem(
                 id = "ai-todo-${System.currentTimeMillis()}",
                 title = card.title,
                 timeRange = card.timeSlot,
+                todoDate = todayIso,
                 category = card.category,
                 priority = card.priority,
                 completed = false,
@@ -1239,22 +1318,58 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restoreTrashItem(id: String) {
         val target = trashItems.firstOrNull { it.id == id } ?: return
-        when (target.type) {
-            TrashType.JOURNAL -> {
-                target.originalJournal?.let { j ->
-                    if (journals.none { it.id == j.id }) journals = listOf(j) + journals
+        if (useMockData) {
+            when (target.type) {
+                TrashType.JOURNAL -> {
+                    target.originalJournal?.let { j ->
+                        if (journals.none { it.id == j.id }) journals = listOf(j) + journals
+                    }
+                    showToast("已成功恢复 日记《${target.title}》")
                 }
-                showToast("已成功恢复 日记《${target.title}》")
+                TrashType.TODO -> {
+                    target.originalTodo?.let { t ->
+                        if (todos.none { it.id == t.id }) todos = sortTodosForDisplay(listOf(t) + todos)
+                    }
+                    showToast("已成功恢复 待办“${target.title}”")
+                }
             }
-            TrashType.TODO -> {
-                target.originalTodo?.let { t ->
-                    if (todos.none { it.id == t.id }) todos = sortTodosForDisplay(listOf(t) + todos)
+            trashItems = trashItems.filterNot { it.id == id }
+            persist()
+            return
+        }
+
+        // 真实接口模式：后端 DELETE 为物理删除，恢复时重新创建写回后端
+        viewModelScope.launch {
+            when (target.type) {
+                TrashType.JOURNAL -> {
+                    val orig = target.originalJournal
+                    if (orig != null) {
+                        journalRepository.create(currentUserId, orig)
+                            .onSuccess { restored ->
+                                journals = listOf(restored) + journals.filterNot { it.id == restored.id }
+                                profile = profile.copy(streakDays = computeJournalStreakDays(journals))
+                                trashItems = trashItems.filterNot { it.id == id }
+                                persist()
+                                showToast("已成功恢复 日记《${target.title}》")
+                            }
+                            .onFailure { showToast("恢复日记失败：${it.message}") }
+                    }
                 }
-                showToast("已成功恢复 待办“${target.title}”")
+                TrashType.TODO -> {
+                    val orig = target.originalTodo
+                    if (orig != null) {
+                        todoRepository.create(currentUserId, orig)
+                            .onSuccess { restored ->
+                                todos = sortTodosForDisplay(listOf(restored) + todos.filterNot { it.id == restored.id })
+                                trashItems = trashItems.filterNot { it.id == id }
+                                persist()
+                                showToast("已成功恢复 待办“${target.title}”")
+                            }
+                            .onFailure { showToast("恢复待办失败：${it.message}") }
+                    }
+                }
             }
         }
-        trashItems = trashItems.filterNot { it.id == id }
-        persist()
     }
 
     fun permanentDeleteTrash(id: String) {
@@ -1269,9 +1384,126 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         showToast("30天回收站已全部清空")
     }
 
+    private fun todoToJson(t: TodoItem): JSONObject = JSONObject().apply {
+        put("id", t.id)
+        put("title", t.title)
+        put("timeRange", t.timeRange)
+        put("dateLabel", t.dateLabel ?: "")
+        put("todoDate", t.todoDate ?: "")
+        put("startAt", t.startAt ?: "")
+        put("endAt", t.endAt ?: "")
+        put("allDay", t.allDay)
+        put("category", t.category.name)
+        put("priority", t.priority.name)
+        put("completed", t.completed)
+        put("status", t.status.name)
+        put("group", t.group.name)
+        put("isFeatured", t.isFeatured)
+        put("showOnHome", t.showOnHome)
+        put("notes", t.notes ?: "")
+        put("location", t.location ?: "")
+        put("customCategoryId", t.customCategoryId ?: "")
+        put("customCategoryLabel", t.customCategoryLabel ?: "")
+        put("customCategoryColorHex", t.customCategoryColorHex ?: 0L)
+    }
+
+    private fun jsonToTodo(o: JSONObject): TodoItem {
+        val rawTodoDate = o.optString("todoDate").ifBlank { null }
+        val parsedDate = rawTodoDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+        val today = java.time.LocalDate.now()
+        val resolvedGroup = if (parsedDate != null) {
+            when {
+                parsedDate == today -> TodoGroup.TODAY
+                parsedDate == today.plusDays(1) -> TodoGroup.TOMORROW
+                parsedDate < today -> TodoGroup.YESTERDAY
+                else -> TodoGroup.FUTURE
+            }
+        } else {
+            runCatching { TodoGroup.valueOf(o.getString("group")) }.getOrDefault(TodoGroup.FUTURE)
+        }
+        return TodoItem(
+            id = o.getString("id"),
+            title = o.getString("title"),
+            timeRange = o.getString("timeRange"),
+            dateLabel = o.optString("dateLabel").ifBlank { null },
+            todoDate = parsedDate?.toString() ?: rawTodoDate,
+            startAt = o.optString("startAt").ifBlank { null },
+            endAt = o.optString("endAt").ifBlank { null },
+            allDay = o.optBoolean("allDay", false),
+            category = TodoCategory.valueOf(o.getString("category")),
+            priority = TodoPriority.valueOf(o.getString("priority")),
+            completed = o.getBoolean("completed"),
+            status = o.optString("status")
+                .takeIf { it.isNotBlank() }
+                ?.let { runCatching { TodoStatus.valueOf(it) }.getOrNull() }
+                ?: if (o.getBoolean("completed")) TodoStatus.COMPLETED else TodoStatus.PENDING,
+            group = resolvedGroup,
+            isFeatured = o.optBoolean("isFeatured", false),
+            showOnHome = o.optBoolean("showOnHome", false),
+            notes = o.optString("notes").ifBlank { null },
+            location = o.optString("location").ifBlank { null },
+            customCategoryId = o.optString("customCategoryId").ifBlank { null },
+            customCategoryLabel = o.optString("customCategoryLabel").ifBlank { null },
+            customCategoryColorHex = o.optLong("customCategoryColorHex", 0L).takeIf { it != 0L }
+        )
+    }
+
+    private fun journalToJson(j: JournalEntry): JSONObject = JSONObject().apply {
+        put("id", j.id)
+        put("title", j.title)
+        put("date", j.date)
+        put("shortDate", j.shortDate)
+        put("monthKey", j.monthKey)
+        put("dayNum", j.dayNum ?: -1)
+        put("weekdayLabel", j.weekdayLabel ?: "")
+        put("time", j.time)
+        put("mood", j.mood)
+        put("moodTag", j.moodTag)
+        put("weatherTag", j.weatherTag)
+        put("tags", JSONArray(j.tags))
+        put("content", j.content)
+        put("location", j.location)
+        put("photoUrl", j.photoUrl ?: "")
+        put("photoCaption", j.photoCaption ?: "")
+        put("photoMeta", j.photoMeta ?: "")
+        put("photoCount", j.photoCount)
+    }
+
+    private fun jsonToJournal(o: JSONObject): JournalEntry {
+        val tagsArr = o.optJSONArray("tags")
+        val tagsList = mutableListOf<String>()
+        if (tagsArr != null) {
+            for (tIdx in 0 until tagsArr.length()) {
+                tagsList.add(tagsArr.getString(tIdx))
+            }
+        }
+        val rawDayNum = o.optInt("dayNum", -1)
+        return JournalEntry(
+            id = o.getString("id"),
+            title = o.getString("title"),
+            date = o.getString("date"),
+            shortDate = o.getString("shortDate"),
+            monthKey = o.getString("monthKey"),
+            dayNum = if (rawDayNum > 0) rawDayNum else null,
+            weekdayLabel = o.optString("weekdayLabel").ifBlank { null },
+            time = o.getString("time"),
+            mood = o.getString("mood"),
+            moodTag = o.getString("moodTag"),
+            weatherTag = o.getString("weatherTag"),
+            tags = tagsList,
+            content = o.getString("content"),
+            location = o.getString("location"),
+            photoUrl = o.optString("photoUrl").ifBlank { null },
+            photoCaption = o.optString("photoCaption").ifBlank { null },
+            photoMeta = o.optString("photoMeta").ifBlank { null },
+            photoCount = o.optInt("photoCount", 0)
+        )
+    }
+
     private fun persist() {
         runCatching {
             val root = JSONObject().apply {
+                put("cacheMode", if (useMockData) "mock" else "remote")
                 put("profile", JSONObject().apply {
                     put("name", profile.name)
                     put("handle", profile.handle)
@@ -1281,30 +1513,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     put("streakDays", profile.streakDays)
                 })
                 put("todos", JSONArray().apply {
-                    todos.forEach { t ->
-                        put(JSONObject().apply {
-                            put("id", t.id)
-                            put("title", t.title)
-                            put("timeRange", t.timeRange)
-                            put("dateLabel", t.dateLabel ?: "")
-                            put("todoDate", t.todoDate ?: "")
-                            put("startAt", t.startAt ?: "")
-                            put("endAt", t.endAt ?: "")
-                            put("allDay", t.allDay)
-                            put("category", t.category.name)
-                            put("priority", t.priority.name)
-                            put("completed", t.completed)
-                            put("status", t.status.name)
-                            put("group", t.group.name)
-                            put("isFeatured", t.isFeatured)
-                            put("showOnHome", t.showOnHome)
-                            put("notes", t.notes ?: "")
-                            put("location", t.location ?: "")
-                            put("customCategoryId", t.customCategoryId ?: "")
-                            put("customCategoryLabel", t.customCategoryLabel ?: "")
-                            put("customCategoryColorHex", t.customCategoryColorHex ?: 0L)
-                        })
-                    }
+                    todos.forEach { put(todoToJson(it)) }
                 })
                 put("customTodoCategories", JSONArray().apply {
                     customTodoCategories.forEach { cat ->
@@ -1316,30 +1525,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 })
                 put("journals", JSONArray().apply {
-                    journals.forEach { j ->
+                    journals.forEach { put(journalToJson(it)) }
+                })
+                put("trashItems", JSONArray().apply {
+                    trashItems.forEach { item ->
                         put(JSONObject().apply {
-                            put("id", j.id)
-                            put("title", j.title)
-                            put("date", j.date)
-                            put("shortDate", j.shortDate)
-                            put("monthKey", j.monthKey)
-                            put("dayNum", j.dayNum ?: -1)
-                            put("weekdayLabel", j.weekdayLabel ?: "")
-                            put("time", j.time)
-                            put("mood", j.mood)
-                            put("moodTag", j.moodTag)
-                            put("weatherTag", j.weatherTag)
-                            put("tags", JSONArray(j.tags))
-                            put("content", j.content)
-                            put("location", j.location)
-                            put("photoUrl", j.photoUrl ?: "")
-                            put("photoCaption", j.photoCaption ?: "")
-                            put("photoMeta", j.photoMeta ?: "")
-                            put("photoCount", j.photoCount)
+                            put("id", item.id)
+                            put("type", item.type.name)
+                            put("title", item.title)
+                            put("daysLeft", item.daysLeft)
+                            item.originalTodo?.let { put("originalTodo", todoToJson(it)) }
+                            item.originalJournal?.let { put("originalJournal", journalToJson(it)) }
                         })
                     }
                 })
                 put("homeInspiration", JSONObject().apply {
+                    put("date", java.time.LocalDate.now().toString())
                     put("text", homeInspirationText)
                     put("photoUrl", homeInspirationPhotoUrl ?: "")
                     put("location", homeInspirationLocation ?: "")
@@ -1354,6 +1555,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val raw = prefs.getString("state_v1", null) ?: return
             val root = JSONObject(raw)
+            val cacheMode = root.optString("cacheMode", "")
+            val allowCachedContent = useMockData || cacheMode == "remote"
+
             root.optJSONObject("profile")?.let { p ->
                 profile = profile.copy(
                     name = p.optString("name", profile.name),
@@ -1361,39 +1565,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     motto = p.optString("motto", profile.motto)
                 )
             }
-            root.optJSONArray("todos")?.let { arr ->
-                val list = mutableListOf<TodoItem>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    list.add(
-                        TodoItem(
-                            id = o.getString("id"),
-                            title = o.getString("title"),
-                            timeRange = o.getString("timeRange"),
-                            dateLabel = o.optString("dateLabel").ifBlank { null },
-                            todoDate = o.optString("todoDate").ifBlank { null },
-                            startAt = o.optString("startAt").ifBlank { null },
-                            endAt = o.optString("endAt").ifBlank { null },
-                            allDay = o.optBoolean("allDay", false),
-                            category = TodoCategory.valueOf(o.getString("category")),
-                            priority = TodoPriority.valueOf(o.getString("priority")),
-                            completed = o.getBoolean("completed"),
-                            status = o.optString("status")
-                                .takeIf { it.isNotBlank() }
-                                ?.let { runCatching { TodoStatus.valueOf(it) }.getOrNull() }
-                                ?: if (o.getBoolean("completed")) TodoStatus.COMPLETED else TodoStatus.PENDING,
-                            group = TodoGroup.valueOf(o.getString("group")),
-                            isFeatured = o.optBoolean("isFeatured", false),
-                            showOnHome = o.optBoolean("showOnHome", false),
-                            notes = o.optString("notes").ifBlank { null },
-                            location = o.optString("location").ifBlank { null },
-                            customCategoryId = o.optString("customCategoryId").ifBlank { null },
-                            customCategoryLabel = o.optString("customCategoryLabel").ifBlank { null },
-                            customCategoryColorHex = o.optLong("customCategoryColorHex", 0L).takeIf { it != 0L }
-                        )
-                    )
+            if (allowCachedContent && root.has("todos")) {
+                root.optJSONArray("todos")?.let { arr ->
+                    val list = mutableListOf<TodoItem>()
+                    for (i in 0 until arr.length()) {
+                        list.add(jsonToTodo(arr.getJSONObject(i)))
+                    }
+                    todos = sortTodosForDisplay(list)
                 }
-                if (list.isNotEmpty()) todos = sortTodosForDisplay(list)
             }
             root.optJSONArray("customTodoCategories")?.let { arr ->
                 val list = mutableListOf<CustomTodoCategory>()
@@ -1409,42 +1588,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 customTodoCategories = list
             }
-            root.optJSONArray("journals")?.let { arr ->
-                val list = mutableListOf<JournalEntry>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val tagsArr = o.optJSONArray("tags")
-                    val tagsList = mutableListOf<String>()
-                    if (tagsArr != null) {
-                        for (tIdx in 0 until tagsArr.length()) {
-                            tagsList.add(tagsArr.getString(tIdx))
-                        }
+            if (allowCachedContent && root.has("journals")) {
+                root.optJSONArray("journals")?.let { arr ->
+                    val list = mutableListOf<JournalEntry>()
+                    for (i in 0 until arr.length()) {
+                        list.add(jsonToJournal(arr.getJSONObject(i)))
                     }
-                    val rawDayNum = o.optInt("dayNum", -1)
-                    list.add(
-                        JournalEntry(
-                            id = o.getString("id"),
-                            title = o.getString("title"),
-                            date = o.getString("date"),
-                            shortDate = o.getString("shortDate"),
-                            monthKey = o.getString("monthKey"),
-                            dayNum = if (rawDayNum > 0) rawDayNum else null,
-                            weekdayLabel = o.optString("weekdayLabel").ifBlank { null },
-                            time = o.getString("time"),
-                            mood = o.getString("mood"),
-                            moodTag = o.getString("moodTag"),
-                            weatherTag = o.getString("weatherTag"),
-                            tags = tagsList,
-                            content = o.getString("content"),
-                            location = o.getString("location"),
-                            photoUrl = o.optString("photoUrl").ifBlank { null },
-                            photoCaption = o.optString("photoCaption").ifBlank { null },
-                            photoMeta = o.optString("photoMeta").ifBlank { null },
-                            photoCount = o.optInt("photoCount", 0)
-                        )
-                    )
+                    journals = list
+                    if (selectedJournalId.isBlank() || list.none { it.id == selectedJournalId }) {
+                        selectedJournalId = list.firstOrNull()?.id.orEmpty()
+                    }
+                    if (!useMockData) {
+                        profile = profile.copy(streakDays = computeJournalStreakDays(list))
+                    }
                 }
-                if (list.isNotEmpty()) journals = list
+            }
+            if (allowCachedContent && root.has("trashItems")) {
+                root.optJSONArray("trashItems")?.let { arr ->
+                    val list = mutableListOf<TrashItem>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val type = TrashType.valueOf(o.getString("type"))
+                        list.add(
+                            TrashItem(
+                                id = o.getString("id"),
+                                type = type,
+                                title = o.getString("title"),
+                                daysLeft = o.optInt("daysLeft", 30),
+                                originalTodo = o.optJSONObject("originalTodo")?.let(::jsonToTodo),
+                                originalJournal = o.optJSONObject("originalJournal")?.let(::jsonToJournal)
+                            )
+                        )
+                    }
+                    trashItems = list
+                }
             }
             root.optJSONObject("homeInspiration")?.let { insp ->
                 homeInspirationText = insp.optString("text", "")

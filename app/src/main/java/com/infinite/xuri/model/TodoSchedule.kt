@@ -88,10 +88,42 @@ fun TodoItem.scheduleSlot(): Pair<LocalDateTime, LocalDateTime>? {
     return parseTodoTimeRange(todoDate, timeRange)
 }
 
-/** 列表排序：todo_date 升序、同天按 start_at 升序（全天 / 无时间排前，无日期排最后）。 */
+/** 判断待办是否带有有效日期（用于过滤掉无日期待办）。 */
+fun TodoItem.hasTodoDate(): Boolean {
+    val raw = todoDate?.trim().orEmpty()
+    if (raw.isEmpty()) return false
+    return runCatching { LocalDate.parse(raw) }.isSuccess || normalizeTodoDate(raw) != null
+}
+
+/** 解析待办日期为 LocalDate。 */
+fun TodoItem.parsedTodoLocalDate(): LocalDate? {
+    val raw = todoDate?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    return runCatching { LocalDate.parse(raw) }.getOrNull()
+        ?: normalizeTodoDate(raw)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+}
+
+/** 判断待办是否为全天属性。 */
+fun TodoItem.isAllDayTodo(): Boolean =
+    allDay || timeRange.contains("全天")
+
+/** 用于同一天内按开始时间升序排列的分钟数（全天排在最前）。 */
+private fun TodoItem.sortStartMinutes(): Int {
+    if (isAllDayTodo()) return -1
+    val startLocalTime = parseTodoDateTime(startAt)?.toLocalTime()
+        ?: scheduleSlot()?.first?.toLocalTime()
+    return startLocalTime?.let { it.hour * 60 + it.minute } ?: Int.MAX_VALUE
+}
+
+/** 格式化待办日期短文本（如 "12月16日"）。 */
+fun TodoItem.formattedShortDate(): String? =
+    parsedTodoLocalDate()?.let { formatShortMonthDay(it) } ?: dateLabel?.takeIf { it.isNotBlank() }
+
+/** 列表排序：todo_date 升序、同天全天排顶部，然后按开始时间升序（已完成保持正常位置，无日期排最后）。 */
 fun sortTodosForDisplay(items: List<TodoItem>): List<TodoItem> = items.sortedWith(
-    compareBy<TodoItem> { it.todoDate ?: "\uFFFF" }
-        .thenBy { if (it.allDay) "" else (it.startAt ?: "\uFFFF") }
+    compareBy<TodoItem> { it.parsedTodoLocalDate()?.toString() ?: "\uFFFF" }
+        .thenBy { if (it.isAllDayTodo()) 0 else 1 }
+        .thenBy { it.sortStartMinutes() }
 )
 
 // ============ 开始时间 + 结束时间 选择结果 ============
@@ -203,3 +235,136 @@ fun extractTodoTimeFields(todo: TodoItem): Pair<String, String> {
         ?: rangeEnd ?: ""
     return start to end
 }
+
+// ============ 真实日期 / 星期 / 二十四节气 / 连续天数工具 ============
+
+data class SolarTermInfo(
+    val name: String,
+    val houLabel: String,
+    val poeticLine: String,
+    val advice: String,
+    val weatherLabel: String
+)
+
+private data class SolarTermDef(
+    val month: Int,
+    val cValue21: Double,
+    val name: String,
+    val poeticLine: String,
+    val advice: String,
+    val weatherLabel: String
+)
+
+private val SOLAR_TERMS_DEFS = listOf(
+    SolarTermDef(1, 5.4055, "小寒", "岁暮天寒，炉火温茶", "天寒添衣，宜泡一壶热茶慢理清单。", "❄️ 寒冬清冽"),
+    SolarTermDef(1, 20.12, "大寒", "寒极暖生，静候春信", "岁末收尾时节，适合梳理心愿与计划。", "❄️ 微寒晴朗"),
+    SolarTermDef(2, 3.87, "立春", "东风解冻，万物萌新", "立春宜立新愿，轻装开启今日待办。", "🌱 初春微风"),
+    SolarTermDef(2, 18.73, "雨水", "润物细无声，草木初萌", "春雨润心，适合放慢节奏静思阅读。", "🌧️ 春雨清润"),
+    SolarTermDef(3, 5.63, "惊蛰", "春雷乍响，生机勃发", "万物舒展，把念头化作一件件小事去完成。", "🌤️ 春意渐浓"),
+    SolarTermDef(3, 20.646, "春分", "昼夜均分，燕归花开", "春色正好，留一点时间去户外走走。", "🌸 晴暖和风"),
+    SolarTermDef(4, 4.81, "清明", "气清景明，草长莺飞", "清明时节最宜踏青呼吸，也别忘了记下感悟。", "🌿 清明晴朗"),
+    SolarTermDef(4, 20.1, "谷雨", "雨生百谷，暮春清甜", "谷雨微润，宜喝春茶、读几页喜欢的书。", "🍵 细雨微凉"),
+    SolarTermDef(5, 5.52, "立夏", "绿树阴浓，初夏微甜", "白昼渐长，保持规律作息与专注节奏。", "☀️ 初夏晴朗"),
+    SolarTermDef(5, 21.04, "小满", "物致于此，小得盈满", "不必求十全十美，今日完成几件小事便是小满。", "🌾 清风和畅"),
+    SolarTermDef(6, 5.678, "芒种", "仲夏忙碌，有耕有获", "专注当下每一件待办，耕耘自有回响。", "☀️ 晴暖微风"),
+    SolarTermDef(6, 21.37, "夏至", "日长之至，繁荫生凉", "盛夏白昼漫长，记得午后小憩与补水。", "🍉 盛夏晴空"),
+    SolarTermDef(7, 7.108, "小暑", "温风至，蝉鸣初起", "盛夏清心最难得，傍晚散步吹吹微风。", "☀️ 晴热微风"),
+    SolarTermDef(7, 22.83, "大暑", "暑气蒸腾，静心自凉", "炎夏宜饮清茶，专注手边最重要的一件事。", "🌿 晴空蝉鸣"),
+    SolarTermDef(8, 7.5, "立秋", "立秋 · 晨光微凉", "早晚添了一丝清凉，适合写下初秋心绪。", "🍂 初秋微凉"),
+    SolarTermDef(8, 23.13, "处暑", "暑气渐止，秋云初高", "天高云淡，适合复盘近况与整理计划。", "🌤️ 秋爽晴朗"),
+    SolarTermDef(9, 7.646, "白露", "白露为霜，清秋明净", "昼夜温差渐大，记得早晚加件薄外套。", "💧 清露微凉"),
+    SolarTermDef(9, 23.042, "秋分", "秋色平分，桂香满院", "平分秋色之时，把生活与工作节奏也调至均衡。", "🌕 秋高气爽"),
+    SolarTermDef(10, 8.318, "寒露", "露寒而冷，秋意深浓", "深秋微寒，泡一壶热乌龙陪自己写字。", "🍁 深秋微寒"),
+    SolarTermDef(10, 23.438, "霜降", "秋深露重，柿红茶暖", "霜降时节微风宜人，宜泡一壶热茶梳理待办事项。", "🍂 霜降晴朗"),
+    SolarTermDef(11, 7.438, "立冬", "水始冰，岁暮添温", "初冬微凉，记得按时吃饭与温暖作息。", "🧣 初冬微晴"),
+    SolarTermDef(11, 22.36, "小雪", "寒风初起，煮茶读书", "天渐寒，在书桌前点一盏暖灯记录心情。", "❄️ 微寒晴云"),
+    SolarTermDef(12, 7.18, "大雪", "冬日温茶，静待落雪", "大雪时节宜温茶慢读，一件件稳稳完成今日待办。", "❄️ 寒冬微晴"),
+    SolarTermDef(12, 21.94, "冬至", "一阳初生，岁寒清欢", "冬至夜长，给自己留一段安静书写的时光。", "🥟 冬日暖阳")
+)
+
+private fun solarTermDateForYear(year: Int, def: SolarTermDef): LocalDate {
+    val y = year % 100
+    val leapCount = if (y > 0) (y - 1) / 4 else 0
+    val day = kotlin.math.floor(y * 0.2422 + def.cValue21).toInt() - leapCount
+    return LocalDate.of(year, def.month, day.coerceIn(1, 28))
+}
+
+fun solarTermForDate(date: LocalDate = LocalDate.now()): SolarTermInfo {
+    val currentYearTerms = SOLAR_TERMS_DEFS.map { def -> solarTermDateForYear(date.year, def) to def }
+    val prevYearLast = solarTermDateForYear(date.year - 1, SOLAR_TERMS_DEFS.last()) to SOLAR_TERMS_DEFS.last()
+    val candidates = (listOf(prevYearLast) + currentYearTerms).filter { (termDate, _) -> !termDate.isAfter(date) }
+    val (termDate, def) = candidates.maxByOrNull { it.first } ?: prevYearLast
+    val daysIntoTerm = java.time.temporal.ChronoUnit.DAYS.between(termDate, date).toInt().coerceAtLeast(0)
+    val houLabel = when ((daysIntoTerm / 5).coerceIn(0, 2)) {
+        0 -> "初候"
+        1 -> "次候"
+        else -> "末候"
+    }
+    val shortPoetic = if (def.name == "立秋") "晨光微凉" else def.poeticLine
+    return SolarTermInfo(
+        name = def.name,
+        houLabel = houLabel,
+        poeticLine = shortPoetic,
+        advice = def.advice,
+        weatherLabel = def.weatherLabel
+    )
+}
+
+fun chineseWeekdayFull(date: LocalDate): String = when (date.dayOfWeek) {
+    java.time.DayOfWeek.MONDAY -> "星期一"
+    java.time.DayOfWeek.TUESDAY -> "星期二"
+    java.time.DayOfWeek.WEDNESDAY -> "星期三"
+    java.time.DayOfWeek.THURSDAY -> "星期四"
+    java.time.DayOfWeek.FRIDAY -> "星期五"
+    java.time.DayOfWeek.SATURDAY -> "星期六"
+    java.time.DayOfWeek.SUNDAY -> "星期日"
+}
+
+fun chineseWeekdayShort(date: LocalDate): String = when (date.dayOfWeek) {
+    java.time.DayOfWeek.MONDAY -> "周一"
+    java.time.DayOfWeek.TUESDAY -> "周二"
+    java.time.DayOfWeek.WEDNESDAY -> "周三"
+    java.time.DayOfWeek.THURSDAY -> "周四"
+    java.time.DayOfWeek.FRIDAY -> "周五"
+    java.time.DayOfWeek.SATURDAY -> "周六"
+    java.time.DayOfWeek.SUNDAY -> "周日"
+}
+
+fun formatChineseFullDate(date: LocalDate): String =
+    "${date.year}年${date.monthValue}月${date.dayOfMonth}日 ${chineseWeekdayFull(date)}"
+
+fun formatJournalDate(date: LocalDate): String =
+    "${date.year}年 ${date.monthValue}月 ${date.dayOfMonth}日 ${chineseWeekdayFull(date)}"
+
+fun formatShortMonthDay(date: LocalDate): String =
+    "${date.monthValue}月${date.dayOfMonth}日"
+
+fun formatMmDd(date: LocalDate): String =
+    java.lang.String.format(java.util.Locale.US, "%02d-%02d", date.monthValue, date.dayOfMonth)
+
+fun formatSlashDate(date: LocalDate): String =
+    java.lang.String.format(java.util.Locale.US, "%04d/%02d/%02d", date.year, date.monthValue, date.dayOfMonth)
+
+/** 根据日记列表计算连续记录天数（以今天或昨天为起点向前统计）。 */
+fun computeJournalStreakDays(journals: List<JournalEntry>, today: LocalDate = LocalDate.now()): Int {
+    val recordedDates = journals.mapNotNull { entry ->
+        val day = entry.dayNum ?: return@mapNotNull null
+        val parts = entry.monthKey.split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+        runCatching { LocalDate.of(y, m, day) }.getOrNull()
+    }.toSet()
+    if (recordedDates.isEmpty()) return 0
+    var cursor = when {
+        today in recordedDates -> today
+        today.minusDays(1) in recordedDates -> today.minusDays(1)
+        else -> return 0
+    }
+    var count = 0
+    while (cursor in recordedDates) {
+        count++
+        cursor = cursor.minusDays(1)
+    }
+    return count
+}
+

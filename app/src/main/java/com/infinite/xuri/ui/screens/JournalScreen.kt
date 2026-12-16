@@ -43,13 +43,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.infinite.xuri.data.InitialData
 import com.infinite.xuri.model.CalendarMoodCell
 import com.infinite.xuri.model.JournalEntry
 import com.infinite.xuri.model.JournalViewMode
+import com.infinite.xuri.model.chineseWeekdayShort
+import com.infinite.xuri.model.formatJournalDate
+import com.infinite.xuri.model.formatMmDd
+import com.infinite.xuri.model.formatShortMonthDay
+import com.infinite.xuri.model.solarTermForDate
 import com.infinite.xuri.ui.theme.WarmColors
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import java.util.Calendar
+import java.util.Locale
 
 private data class MonthGridSpec(
     val key: String,
@@ -61,15 +69,18 @@ private data class MonthGridSpec(
 )
 
 private data class WeekStripDay(
+    val date: LocalDate,
+    val monthKey: String,
+    val dayNum: Int,
+    val mmDd: String,
     val day: String,
     val num: String,
     val emoji: String,
-    val title: String,
     val hasDot: Boolean,
     val entryId: String? = null
 )
 
-private fun buildYearMonthGrids(year: Int): List<MonthGridSpec> {
+private fun buildYearMonthGrids(year: Int, today: LocalDate): List<MonthGridSpec> {
     return (1..12).map { month ->
         val cal = Calendar.getInstance().apply {
             clear()
@@ -92,20 +103,31 @@ private fun buildYearMonthGrids(year: Int): List<MonthGridSpec> {
             leadingDays = leadingDays,
             daysInMonth = daysInMonth,
             trailingDays = trailingDays,
-            todayDay = if (year == 2026 && month == 8) 5 else null
+            todayDay = if (year == today.year && month == today.monthValue) today.dayOfMonth else null
         )
     }
 }
 
-private val WEEK_STRIP_DAYS = listOf(
-    WeekStripDay("周一", "02", "☀️", "晴朗", hasDot = true, entryId = "nov2"),
-    WeekStripDay("周二", "03", "😊", "愉快", hasDot = true, entryId = "nov3"),
-    WeekStripDay("今天", "04", "🍂", "微风落叶", hasDot = true, entryId = "nov4"),
-    WeekStripDay("周四", "05", "⛅", "多云", hasDot = false),
-    WeekStripDay("周五", "06", "🌧️", "小雨", hasDot = false),
-    WeekStripDay("周六", "07", "🌤️", "晴朗", hasDot = false),
-    WeekStripDay("周日", "08", "🍃", "微风", hasDot = false)
-)
+private fun buildCurrentWeekStrip(today: LocalDate, entries: List<JournalEntry>): List<WeekStripDay> {
+    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    return (0..6).map { offset ->
+        val date = monday.plusDays(offset.toLong())
+        val monthKey = "${date.year}-${date.monthValue}"
+        val dayNum = date.dayOfMonth
+        val entry = entries.firstOrNull { it.monthKey == monthKey && it.dayNum == dayNum }
+        WeekStripDay(
+            date = date,
+            monthKey = monthKey,
+            dayNum = dayNum,
+            mmDd = formatMmDd(date),
+            day = if (date == today) "今天" else chineseWeekdayShort(date),
+            num = String.format(Locale.US, "%02d", dayNum),
+            emoji = entry?.mood ?: if (date == today) "✨" else "·",
+            hasDot = entry != null,
+            entryId = entry?.id
+        )
+    }
+}
 
 private val INITIAL_MOODS = listOf(
     "🌿" to "宁静专注",
@@ -126,6 +148,7 @@ fun JournalScreen(
     draftPhotoUrl: String?,
     draftLocation: String?,
     isDayEditing: Boolean,
+    streakDays: Int = 0,
     onChangeView: (JournalViewMode) -> Unit,
     startEditing: Boolean = false,
     onOpenDetail: (String) -> Unit,
@@ -152,16 +175,20 @@ fun JournalScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val today = remember { LocalDate.now() }
+    val tomorrow = remember(today) { today.plusDays(1) }
+    val solarTerm = remember(today) { solarTermForDate(today) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedYear by remember { mutableStateOf("2026") }
-    var selectedMonth by remember { mutableIntStateOf(8) }
+    var selectedYear by remember { mutableStateOf(today.year.toString()) }
+    var selectedMonth by remember { mutableIntStateOf(today.monthValue) }
     var showYearMenu by remember { mutableStateOf(false) }
     var showMonthMenu by remember { mutableStateOf(false) }
     var pendingMonthScrollTrigger by remember { mutableIntStateOf(0) }
     var pendingWeekMonthScrollTrigger by remember { mutableIntStateOf(0) }
 
-    val recordedMonthsByYear = remember(entries) {
-        val allKeys = (entries.map { it.monthKey } + InitialData.CALENDAR_MOOD_MAP.keys).distinct()
+    val recordedMonthsByYear = remember(entries, today) {
+        val currentMonthKey = "${today.year}-${today.monthValue}"
+        val allKeys = (entries.map { it.monthKey } + currentMonthKey).distinct()
         allKeys
             .mapNotNull { key ->
                 val parts = key.split("-")
@@ -172,10 +199,10 @@ fun JournalScreen(
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, months) -> months.distinct().sorted() }
     }
-    val recordedYears = remember(recordedMonthsByYear) {
-        recordedMonthsByYear.keys.sortedDescending().ifEmpty { listOf("2026") }
+    val recordedYears = remember(recordedMonthsByYear, today) {
+        recordedMonthsByYear.keys.sortedDescending().ifEmpty { listOf(today.year.toString()) }
     }
-    val recordedMonthsForSelectedYear = remember(recordedMonthsByYear, selectedYear) {
+    val recordedMonthsForSelectedYear = remember(recordedMonthsByYear, selectedYear, selectedMonth) {
         recordedMonthsByYear[selectedYear].orEmpty().ifEmpty { listOf(selectedMonth) }
     }
 
@@ -335,10 +362,9 @@ fun JournalScreen(
                             ) {
                                 recordedMonthsForSelectedYear.forEach { m ->
                                     val key = "$selectedYear-$m"
-                                    val baseDays = InitialData.CALENDAR_MOOD_MAP[key]?.keys.orEmpty()
                                     val entryDays = entries.filter { it.monthKey == key }.mapNotNull { it.dayNum }.toSet()
                                     val entryWithoutDayCount = entries.count { it.monthKey == key && it.dayNum == null }
-                                    val recordCount = (baseDays + entryDays).size + entryWithoutDayCount
+                                    val recordCount = entryDays.size + entryWithoutDayCount
                                     val isSelected = m == selectedMonth
                                     DropdownMenuItem(
                                         text = {
@@ -416,8 +442,8 @@ fun JournalScreen(
 
         when (activeView) {
             JournalViewMode.MONTH -> {
-                val monthGrids = remember(selectedYear) {
-                    buildYearMonthGrids(selectedYear.toIntOrNull() ?: 2026)
+                val monthGrids = remember(selectedYear, today) {
+                    buildYearMonthGrids(selectedYear.toIntOrNull() ?: today.year, today)
                 }
                 val monthListState = rememberLazyListState(
                     initialFirstVisibleItemIndex = (selectedMonth - 1).coerceIn(0, 11)
@@ -441,14 +467,11 @@ fun JournalScreen(
                             spec = spec,
                             entries = entries,
                             onDayClick = { day ->
-                                val baseCell = InitialData.CALENDAR_MOOD_MAP[spec.key]?.get(day)
                                 val entryForDay = entries.firstOrNull {
                                     it.monthKey == spec.key && it.dayNum == day
                                 }
                                 if (entryForDay != null) {
                                     onOpenDetail(entryForDay.id)
-                                } else if (baseCell != null) {
-                                    onOpenDetail(baseCell.entryId)
                                 } else if (day == spec.todayDay) {
                                     onJournalFabClick()
                                 } else {
@@ -474,7 +497,10 @@ fun JournalScreen(
                         }
                     }
                 }
-                var selectedDay by remember { mutableStateOf("04") }
+                val weekStripDays = remember(entries, today) {
+                    buildCurrentWeekStrip(today, entries)
+                }
+                var selectedDateKey by remember(today) { mutableStateOf(today.toString()) }
                 val weekListState = rememberLazyListState()
 
                 LaunchedEffect(pendingWeekMonthScrollTrigger) {
@@ -502,10 +528,10 @@ fun JournalScreen(
                             modifier = Modifier.padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            WEEK_STRIP_DAYS.forEach { item ->
-                                val selected = selectedDay == item.num
+                            weekStripDays.forEach { item ->
+                                val selected = selectedDateKey == item.date.toString()
                                 val hasEntry = item.hasDot || entries.any {
-                                    it.monthKey == "2026-11" && it.dayNum == item.num.toIntOrNull()
+                                    it.monthKey == item.monthKey && it.dayNum == item.dayNum
                                 }
                                 Column(
                                     modifier = Modifier
@@ -524,10 +550,10 @@ fun JournalScreen(
                                             } else Modifier
                                         )
                                         .clickable {
-                                            selectedDay = item.num
+                                            selectedDateKey = item.date.toString()
                                             val targetIdx = filtered.indexOfFirst { entry ->
                                                 entry.id == item.entryId ||
-                                                        (entry.monthKey == "2026-11" && entry.dayNum == item.num.toIntOrNull())
+                                                        (entry.monthKey == item.monthKey && entry.dayNum == item.dayNum)
                                             }
                                             if (targetIdx >= 0) {
                                                 coroutineScope.launch {
@@ -537,9 +563,7 @@ fun JournalScreen(
                                                 coroutineScope.launch {
                                                     weekListState.animateScrollToItem(filtered.size)
                                                 }
-                                                if (item.num != "05") {
-                                                    onShowToast("11-${item.num} 暂无日记记录，点击下方卡片可新建 ✨")
-                                                }
+                                                onShowToast("${item.mmDd} 暂无日记记录，点击下方卡片可新建 ✨")
                                             }
                                         }
                                         .padding(vertical = 6.dp),
@@ -613,13 +637,13 @@ fun JournalScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = "11-05",
+                                        text = formatMmDd(tomorrow),
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = WarmColors.TextPlaceholder
                                     )
                                     Text(
-                                        text = "周四",
+                                        text = chineseWeekdayShort(tomorrow),
                                         fontSize = 11.sp,
                                         color = WarmColors.TextPlaceholder,
                                         modifier = Modifier.padding(top = 2.dp)
@@ -714,8 +738,11 @@ fun JournalScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
+                                    val thisWeekCount = entries.count { entry ->
+                                        weekStripDays.any { it.monthKey == entry.monthKey && it.dayNum == entry.dayNum }
+                                    }
                                     Text(
-                                        text = "本周已记录 ${entries.size} 篇 · 连续记录第 18 天",
+                                        text = "本周已记录 $thisWeekCount 篇 · 连续记录第 $streakDays 天",
                                         fontSize = 12.sp,
                                         color = WarmColors.TextSecondary
                                     )
@@ -768,14 +795,14 @@ fun JournalScreen(
                                             )
                                         }
                                         Text(
-                                            text = "2026年 8月 5日 星期三",
+                                            text = formatJournalDate(today),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = WarmColors.TextSecondary
                                         )
                                     }
                                     Text(
-                                        text = "立秋 · 晨光微凉",
+                                        text = "${solarTerm.name} · ${solarTerm.poeticLine}",
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = WarmColors.CoffeePrimary
@@ -810,7 +837,7 @@ fun JournalScreen(
                         }
                     }
 
-                    // 2. Main 8月5日 日记 Creation / Preview Card (Matches Images 3 & 4)
+                    // 2. Main Today Journal Creation / Preview Card
                     item {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
@@ -823,7 +850,7 @@ fun JournalScreen(
                                 modifier = Modifier.padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Header: Icon + 8月5日 日记 + 编辑/保存 pills
+                                // Header: Icon + Today Date 日记 + 编辑/保存 pills
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -840,7 +867,7 @@ fun JournalScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
-                                            text = "8月5日 日记",
+                                            text = "${formatShortMonthDay(today)} 日记",
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = WarmColors.CoffeePrimary
@@ -979,6 +1006,10 @@ fun JournalScreen(
 
                                 // Clean Paper-Style Title (Edit or Saved Preview)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val todayMonthKey = "${today.year}-${today.monthValue}"
+                                    val todaySavedEntry = entries.firstOrNull {
+                                        it.monthKey == todayMonthKey && it.dayNum == today.dayOfMonth
+                                    }
                                     if (isDayEditing) {
                                         Box(
                                             modifier = Modifier
@@ -1008,7 +1039,9 @@ fun JournalScreen(
                                         }
                                     } else {
                                         Text(
-                                            text = draftTitle.ifBlank { "午后专注思绪" },
+                                            text = draftTitle.ifBlank {
+                                                todaySavedEntry?.title ?: "${formatShortMonthDay(today)} 随笔"
+                                            },
                                             fontSize = 17.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = WarmColors.CoffeePrimary
@@ -1048,7 +1081,7 @@ fun JournalScreen(
                                     } else {
                                         Text(
                                             text = draftContent.ifBlank {
-                                                "午后的光线斜斜铺在厚实质感的信纸上，当杂乱的信息被逐项收纳，内心重获片刻难能可贵的笃定。专注不是逼迫自己隔绝世界，而是从容地为一件事留下饱满呼吸的空间。"
+                                                todaySavedEntry?.content ?: "点击右上角「编辑」，写下今天的心情与故事..."
                                             },
                                             fontSize = 14.5.sp,
                                             lineHeight = 24.sp,
@@ -1397,8 +1430,7 @@ private fun MonthCalendarCard(
     entries: List<JournalEntry>,
     onDayClick: (Int) -> Unit
 ) {
-    val baseMoodMap = InitialData.CALENDAR_MOOD_MAP[spec.key].orEmpty()
-    val entryMoodMap = entries
+    val moodMap = entries
         .filter { it.monthKey == spec.key && it.dayNum != null }
         .associate { entry ->
             entry.dayNum!! to CalendarMoodCell(
@@ -1409,7 +1441,6 @@ private fun MonthCalendarCard(
                 hasBolt = false
             )
         }
-    val moodMap = baseMoodMap + entryMoodMap
 
     val allCells: List<Pair<Int, Boolean>> =
         spec.leadingDays.map { it to false } +

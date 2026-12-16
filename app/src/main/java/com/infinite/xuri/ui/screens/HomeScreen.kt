@@ -38,10 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.infinite.xuri.model.TodoCategory
+import com.infinite.xuri.model.TodoGroup
 import com.infinite.xuri.model.TodoItem
 import com.infinite.xuri.model.TodoPriority
 import com.infinite.xuri.model.UserProfile
+import com.infinite.xuri.model.formatChineseFullDate
+import com.infinite.xuri.model.solarTermForDate
 import com.infinite.xuri.ui.theme.WarmColors
+import java.time.LocalDate
 
 @Composable
 fun HomeScreen(
@@ -78,12 +82,21 @@ fun HomeScreen(
         }
     }
 
+    val today = remember { LocalDate.now() }
+    val solarTerm = remember(today) { solarTermForDate(today) }
+    val headerDateLabel = remember(today, solarTerm) {
+        "${formatChineseFullDate(today)} · ${solarTerm.name}${solarTerm.houLabel}"
+    }
+
     val completedCount = todos.count { it.completed }
     val remainingCount = todos.size - completedCount
     val completionRate = if (todos.isNotEmpty()) ((completedCount * 100f) / todos.size).toInt() else 0
-    val displayTasks = remember(todos) {
-        val home = todos.filter { it.showOnHome }.take(3)
-        home.ifEmpty { todos.take(3) }
+    val displayTasks = remember(todos, today) {
+        val todayIso = today.toString()
+        val home = todos.filter { it.showOnHome }
+        home.ifEmpty {
+            todos.filter { it.todoDate == todayIso || (it.todoDate == null && it.group == TodoGroup.TODAY) }
+        }.take(3)
     }
 
     LazyColumn(
@@ -112,7 +125,7 @@ fun HomeScreen(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "2026年11月4日 星期三 · 霜降第十候",
+                            text = headerDateLabel,
                             fontSize = 11.5.sp,
                             color = WarmColors.TextSecondary,
                             fontWeight = FontWeight.Medium
@@ -329,13 +342,31 @@ fun HomeScreen(
         }
 
         // Home Tasks List
-        items(displayTasks.size, key = { displayTasks[it].id }) { index ->
-            val task = displayTasks[index]
-            SwipeToEditTodoRow(
-                onEdit = { onEditTodo(task) },
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                HomeTodoRow(task = task, onToggle = { onToggleTodo(task.id) })
+        if (displayTasks.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = WarmColors.SurfaceWhite,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "今日暂无待办，点击右下角 + 添加安排 ✨",
+                        fontSize = 13.sp,
+                        color = WarmColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                    )
+                }
+            }
+        } else {
+            items(displayTasks.size, key = { displayTasks[it].id }) { index ->
+                val task = displayTasks[index]
+                SwipeToEditTodoRow(
+                    onEdit = { onEditTodo(task) },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    HomeTodoRow(task = task, onToggle = { onToggleTodo(task.id) })
+                }
             }
         }
 
@@ -650,9 +681,10 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
         accent.copy(alpha = 0.14f) to accent
     } else {
         when (task.category) {
-            TodoCategory.STUDY -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
+            TodoCategory.STUDY -> Color(0xFFE3F2FD) to Color(0xFF1976D2)
+            TodoCategory.LIFE -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
             TodoCategory.WORK -> Color(0xFFFFF4C7) to Color(0xFF8C6D1F)
-            else -> Color(0xFFF3ECE4) to WarmColors.CoffeePrimary
+            TodoCategory.OTHER -> Color(0xFFF3ECE4) to WarmColors.CoffeePrimary
         }
     }
 

@@ -75,19 +75,23 @@ fun mapTodoCategory(value: String?): TodoCategory =
 
 fun TodoResponseDto.toTodoItem(): TodoItem {
     val status = mapTodoStatus(this.status)
-    // 优先按 todo_date 相对今天计算分组；无 todo_date 时退回 date_label 粗略推导。
-    val parsedDate = todoDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+    // 优先按 todo_date 相对今天计算分组：今天 / 明天 / 昨天及更早 / 未来
+    val parsedDate = todoDate?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+        runCatching { java.time.LocalDate.parse(raw) }.getOrNull()
+            ?: com.infinite.xuri.model.normalizeTodoDate(raw)?.let { iso ->
+                runCatching { java.time.LocalDate.parse(iso) }.getOrNull()
+            }
+    }
     val today = java.time.LocalDate.now()
     val group = when {
-        parsedDate != null -> when (parsedDate) {
-            today -> TodoGroup.TODAY
-            today.plusDays(1) -> TodoGroup.TOMORROW
-            else -> TodoGroup.FUTURE
-        }
-        dateLabel.isNullOrBlank() -> TodoGroup.TODAY
+        parsedDate == today -> TodoGroup.TODAY
+        parsedDate == today.plusDays(1) -> TodoGroup.TOMORROW
+        parsedDate != null && parsedDate < today -> TodoGroup.YESTERDAY
         else -> TodoGroup.FUTURE
     }
-    val resolvedDateLabel = dateLabel ?: parsedDate?.takeIf { group == TodoGroup.FUTURE }?.let {
+    val resolvedDateLabel = dateLabel?.takeIf { it.isNotBlank() } ?: parsedDate?.takeIf {
+        group == TodoGroup.FUTURE || group == TodoGroup.YESTERDAY
+    }?.let {
         "${it.monthValue}月${it.dayOfMonth}日"
     }
     val resolvedAllDay = allDay ?: (timeRange ?: "").contains("全天")
@@ -96,7 +100,7 @@ fun TodoResponseDto.toTodoItem(): TodoItem {
         title = title.orEmpty(),
         timeRange = timeRange ?: "全天规划",
         dateLabel = resolvedDateLabel,
-        todoDate = parsedDate?.toString() ?: todoDate,
+        todoDate = parsedDate?.toString(),
         startAt = startAt,
         endAt = endAt,
         allDay = resolvedAllDay,
@@ -108,7 +112,7 @@ fun TodoResponseDto.toTodoItem(): TodoItem {
         isFeatured = isFeatured ?: false,
         notes = notes,
         location = location,
-        showOnHome = showOnHome ?: (group == TodoGroup.TODAY),
+        showOnHome = showOnHome ?: (parsedDate == today),
         customCategoryId = customCategoryId,
         customCategoryLabel = customCategoryLabel,
         customCategoryColorHex = customCategoryColorHex
@@ -171,16 +175,19 @@ private val WEEKDAY_LABELS = mapOf(
 
 private fun parseCreatedAt(iso: String?): ZonedDateTime? {
     if (iso.isNullOrBlank()) return null
-    return try {
-        // 后端 created_at 为带时区的 UTC ISO 时间（如 ...T09:42:00.123456Z 或 +00:00），Instant.parse 可直接解析
-        Instant.parse(iso).atZone(ZoneId.systemDefault())
-    } catch (e: Exception) {
-        null
-    }
+    val text = iso.trim()
+    return runCatching { Instant.parse(text).atZone(ZoneId.systemDefault()) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(text).atZoneSameInstant(ZoneId.systemDefault()) }.getOrNull()
+        ?: runCatching {
+            java.time.LocalDateTime.parse(text.replace(' ', 'T'))
+                .atZone(java.time.ZoneOffset.UTC)
+                .withZoneSameInstant(ZoneId.systemDefault())
+        }.getOrNull()
 }
 
 fun JournalResponseDto.toJournalEntry(): JournalEntry {
     val dt = parseCreatedAt(createdAt)
+    val today = java.time.LocalDate.now()
     return JournalEntry(
         id = id.orEmpty(),
         title = title ?: "无题日记",
@@ -189,7 +196,9 @@ fun JournalResponseDto.toJournalEntry(): JournalEntry {
         shortDate = dt?.let { String.format(Locale.US, "%02d-%02d", it.monthValue, it.dayOfMonth) }.orEmpty(),
         monthKey = dt?.let { "${it.year}-${it.monthValue}" }.orEmpty(),
         dayNum = dt?.dayOfMonth,
-        weekdayLabel = dt?.let { WEEKDAY_LABELS[it.dayOfWeek] },
+        weekdayLabel = dt?.let {
+            if (it.toLocalDate() == today) "今天" else WEEKDAY_LABELS[it.dayOfWeek]
+        },
         time = dt?.let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }.orEmpty(),
         mood = mood ?: "😊",
         moodTag = moodTag ?: "心情 · 宁静专注",

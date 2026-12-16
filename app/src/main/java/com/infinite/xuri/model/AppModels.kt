@@ -32,7 +32,7 @@ enum class TodoStatus(val label: String) {
 }
 
 enum class TodoGroup {
-    TODAY, TOMORROW, FUTURE
+    TODAY, TOMORROW, YESTERDAY, FUTURE
 }
 
 enum class TodoViewMode(val label: String) {
