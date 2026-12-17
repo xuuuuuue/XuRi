@@ -100,7 +100,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var draftTitle by mutableStateOf("")
     var draftContent by mutableStateOf("")
     var draftMood by mutableStateOf("宁静专注")
-    var draftPhotoUrl by mutableStateOf<String?>(null)
+    var draftPhotoUrls by mutableStateOf<List<String>>(emptyList())
     var draftLocation by mutableStateOf<String?>(null)
     var isDayEditing by mutableStateOf(true)
 
@@ -108,7 +108,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var homeInspirationMood by mutableStateOf("宁静专注")
         private set
-    var homeInspirationPhotoUrl by mutableStateOf<String?>(null)
+    var homeInspirationPhotoUrls by mutableStateOf<List<String>>(emptyList())
         private set
     var homeInspirationLocation by mutableStateOf<String?>(null)
         private set
@@ -179,12 +179,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val content: String,
         val moodLabel: String,
         val moodEmoji: String,
-        val photoUrl: String?,
+        val photoUrls: List<String>,
         val location: String?,
         val finish: Boolean
     ) {
         val hasUserDraft: Boolean
-            get() = title.isNotBlank() || content.isNotBlank() || photoUrl != null
+            get() = title.isNotBlank() || content.isNotBlank() || photoUrls.isNotEmpty()
     }
 
     private var pendingDaySave: PendingDaySave? = null
@@ -199,14 +199,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingSessionTitle: String = NEW_CHAT_TITLE
 
     /** 本次会话中由 AI 新建（而非编辑已有）的日记 id，用于区分日记卡片的「新建」与「编辑」跳转。 */
-    private val aiCreatedJournalIds = mutableSetOf<String>()
+    var aiCreatedJournalIds by mutableStateOf<Set<String>>(emptySet())
+        private set
 
     private var persistDebounceJob: Job? = null
     private val persistMutex = Mutex()
     private var persistSequence = 0L
     private var latestWrittenSequence = 0L
-    private var latestInspirationPhotoRequestId = 0L
-    private var latestDraftPhotoRequestId = 0L
 
     init {
         loadFromPrefs()
@@ -246,7 +245,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     !hasConfirmedEditTodayJournal &&
                     draftTitle.isBlank() &&
                     draftContent.isBlank() &&
-                    draftPhotoUrl == null
+                    draftPhotoUrls.isEmpty()
                 ) {
                     isDayEditing = false
                 }
@@ -283,7 +282,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             !hasConfirmedEditTodayJournal &&
             draftTitle.isBlank() &&
             draftContent.isBlank() &&
-            draftPhotoUrl == null
+            draftPhotoUrls.isEmpty()
         ) {
             isDayEditing = false
         }
@@ -325,7 +324,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isTodayExistsDialogOpen = true
             return
         }
-        if (todayEntry != null && draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrl == null) {
+        if (todayEntry != null && draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrls.isEmpty()) {
             loadTodayEntryIntoDraft(todayEntry)
         }
         isDayEditing = true
@@ -388,7 +387,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             content = pending.content,
                             moodLabel = pending.moodLabel,
                             moodEmoji = pending.moodEmoji,
-                            photoUrl = pending.photoUrl,
+                            photoUrls = pending.photoUrls,
                             location = pending.location,
                             finish = pending.finish
                         )
@@ -426,7 +425,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     content = pending.content,
                     moodLabel = pending.moodLabel,
                     moodEmoji = pending.moodEmoji,
-                    photoUrl = pending.photoUrl,
+                    photoUrls = pending.photoUrls,
                     location = pending.location,
                     finish = pending.finish
                 )
@@ -440,7 +439,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (todayEntry != null && ((draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrl == null) || !isDayEditing)) {
+        if (todayEntry != null && ((draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrls.isEmpty()) || !isDayEditing)) {
             loadTodayEntryIntoDraft(todayEntry)
         }
         isDayEditing = true
@@ -463,15 +462,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             draftMood = entryMood
         }
-        draftPhotoUrl = todayEntry.photoUrl
+        draftPhotoUrls = todayEntry.allPhotoUrls
         draftLocation = todayEntry.location.ifBlank { null }
     }
 
     private fun resetDayDraft() {
         draftTitle = ""
         draftContent = ""
-        draftPhotoUrl = null
+        draftPhotoUrls = emptyList()
         draftLocation = null
+        isDayDraftStaged = false
     }
 
     fun openNewTodoSheet(category: TodoCategory? = null, customCategoryId: String? = null) {
@@ -748,32 +748,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persist(delayMs = 260L)
     }
 
-    fun updateHomeInspirationPhoto(photoUrl: String?) {
-        val requestId = ++latestInspirationPhotoRequestId
-        if (photoUrl == null) {
-            homeInspirationPhotoUrl = null
-            if (homeInspirationSaved) {
-                homeInspirationSaved = false
-            }
-            persist()
-            return
-        }
-        // 先立即展示选中图片，避免等待文件拷贝完成造成 UI 卡顿或无响应
-        homeInspirationPhotoUrl = photoUrl
+    /** 首页灵感卡片：追加一张或多张配图，先立即展示，再后台复制到私有目录。 */
+    fun addHomeInspirationPhotos(photoUrls: List<String>) {
+        val cleaned = photoUrls.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return
+        homeInspirationPhotoUrls = homeInspirationPhotoUrls + cleaned
         if (homeInspirationSaved) {
             homeInspirationSaved = false
         }
         persist()
         viewModelScope.launch {
-            val persisted = imageStore.persistLocal(photoUrl)
-            if (requestId == latestInspirationPhotoRequestId &&
-                persisted != null &&
-                persisted != homeInspirationPhotoUrl
-            ) {
-                homeInspirationPhotoUrl = persisted
+            val replacements = cleaned.associateWith { imageStore.persistLocal(it) ?: it }
+            val next = homeInspirationPhotoUrls.map { replacements[it] ?: it }
+            if (next != homeInspirationPhotoUrls) {
+                homeInspirationPhotoUrls = next
                 persist()
             }
         }
+    }
+
+    /** 首页灵感卡片：删除指定位置的配图。 */
+    fun removeHomeInspirationPhoto(index: Int) {
+        if (index !in homeInspirationPhotoUrls.indices) return
+        homeInspirationPhotoUrls = homeInspirationPhotoUrls.filterIndexed { i, _ -> i != index }
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
+        persist()
     }
 
     fun recentMoodOptions(limit: Int = 3): List<MoodOption> {
@@ -915,7 +916,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveHomeInspirationDraft() {
         val hasInput = homeInspirationText.isNotBlank() ||
-                homeInspirationPhotoUrl != null ||
+                homeInspirationPhotoUrls.isNotEmpty() ||
                 homeInspirationLocation != null
         if (!hasInput) {
             showToast("请先输入灵感内容或添加图片、定位再暂存 ✍️")
@@ -941,7 +942,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun executeInspirationTransferToJournal(todayEntry: JournalEntry?) {
         val trimmedContent = homeInspirationText.trim()
         val hasAnyInput = trimmedContent.isNotEmpty() ||
-                homeInspirationPhotoUrl != null ||
+                homeInspirationPhotoUrls.isNotEmpty() ||
                 homeInspirationLocation != null
 
         if (todayEntry != null) {
@@ -958,7 +959,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 draftMood = entryMood
             }
-            if (draftPhotoUrl == null) draftPhotoUrl = todayEntry.photoUrl
+            if (draftPhotoUrls.isEmpty()) draftPhotoUrls = todayEntry.allPhotoUrls
             if (draftLocation.isNullOrBlank() && todayEntry.location.isNotBlank()) {
                 draftLocation = todayEntry.location
             }
@@ -974,8 +975,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (homeInspirationMood.isNotBlank()) {
             draftMood = homeInspirationMood
         }
-        if (homeInspirationPhotoUrl != null) {
-            draftPhotoUrl = homeInspirationPhotoUrl
+        if (homeInspirationPhotoUrls.isNotEmpty()) {
+            draftPhotoUrls = (draftPhotoUrls + homeInspirationPhotoUrls).distinct()
         }
         if (homeInspirationLocation != null) {
             draftLocation = homeInspirationLocation
@@ -988,7 +989,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         if (hasAnyInput) {
             homeInspirationText = ""
-            homeInspirationPhotoUrl = null
+            homeInspirationPhotoUrls = emptyList()
             homeInspirationLocation = null
             homeInspirationSaved = false
             persist()
@@ -1004,40 +1005,67 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 是否处于「暂存草稿」状态（暂存只保存在本地，不写入数据库）。 */
+    private var isDayDraftStaged by mutableStateOf(false)
+
+    /**
+     * 暂存草稿：只把当前内容保留在本地草稿里（持久化到本地缓存），不写数据库、不离开日视图。
+     * 真正的落库由「保存」按钮走 saveDayEntry 完成。
+     */
     fun saveDayDraft(
         title: String,
         content: String,
         moodLabel: String,
         moodEmoji: String,
-        photoUrl: String?,
+        photoUrls: List<String>,
         location: String?
     ) {
-        if (todayJournalEntry() != null && !hasConfirmedEditTodayJournal) {
-            pendingDaySave = PendingDaySave(title, content, moodLabel, moodEmoji, photoUrl, location, finish = false)
-            pendingDaySaveConfirm = true
-            pendingInspirationTransfer = false
-            isTodayExistsDialogOpen = true
+        val todayEntry = todayJournalEntry()
+        val stagedTitle = title.ifBlank { todayEntry?.title.orEmpty() }
+        val stagedContent = content.ifBlank { todayEntry?.content.orEmpty() }
+        val stagedPhotos = photoUrls.ifEmpty { todayEntry?.allPhotoUrls.orEmpty() }
+        val stagedLocation = location ?: todayEntry?.location?.ifBlank { null }
+        val hasInput = stagedTitle.isNotBlank() || stagedContent.isNotBlank() ||
+                stagedPhotos.isNotEmpty() || stagedLocation != null
+        if (!hasInput) {
+            showToast("先写下一点今日内容再暂存哦 ✍️")
             return
         }
-        upsertTodayEntry(title, content, moodLabel, moodEmoji, photoUrl, location, finish = false)
+        draftTitle = stagedTitle
+        draftContent = stagedContent
+        draftMood = moodLabel
+        draftPhotoUrls = stagedPhotos
+        draftLocation = stagedLocation
+        isDayDraftStaged = true
+        hasConfirmedEditTodayJournal = todayEntry != null
+        isDayEditing = true
+        persist()
+        showToast("今日日记已暂存，点击「保存」写入日记本 ✨")
     }
 
+    /** 保存到数据库：将当前内容写入今日日记（创建或更新）。 */
     fun saveDayEntry(
         title: String,
         content: String,
         moodLabel: String,
         moodEmoji: String,
-        photoUrl: String?,
+        photoUrls: List<String>,
         location: String?
     ) {
         if (todayJournalEntry() != null && !hasConfirmedEditTodayJournal) {
-            pendingDaySave = PendingDaySave(title, content, moodLabel, moodEmoji, photoUrl, location, finish = true)
+            pendingDaySave = PendingDaySave(title, content, moodLabel, moodEmoji, photoUrls, location, finish = true)
             pendingDaySaveConfirm = true
             pendingInspirationTransfer = false
             isTodayExistsDialogOpen = true
             return
         }
-        upsertTodayEntry(title, content, moodLabel, moodEmoji, photoUrl, location, finish = true)
+        upsertTodayEntry(title, content, moodLabel, moodEmoji, photoUrls, location, finish = true)
+    }
+
+    /** 将今日已保存日记的数据同步回日视图草稿卡片；若有未落库的暂存草稿则保留暂存内容。 */
+    fun syncDayDraftFromEntry(entry: JournalEntry) {
+        if (isDayDraftStaged) return
+        loadTodayEntryIntoDraft(entry)
     }
 
     /** 今日日记的创建/更新入口：假数据与真实接口共用，走 journalRepository 分流。 */
@@ -1046,7 +1074,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         content: String,
         moodLabel: String,
         moodEmoji: String,
-        photoUrl: String?,
+        photoUrls: List<String>,
         location: String?,
         finish: Boolean
     ) {
@@ -1060,7 +1088,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             // 本地图片统一保存私有目录 file:// 路径用于预览
-            val resolvedPhotoUrl = persistPhotoLocal(photoUrl)
+            val resolvedPhotoUrls = photoUrls.mapNotNull { persistPhotoLocal(it) }.filter { it.isNotBlank() }
 
             val draft = if (existing != null) {
                 existing.copy(
@@ -1071,10 +1099,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     moodTag = "心情 · $moodLabel",
                     tags = listOf("今日日记", moodLabel),
                     location = location ?: existing.location,
-                    photoUrl = resolvedPhotoUrl,
-                    photoCaption = if (resolvedPhotoUrl != null) "$shortMonthDay 个人手账配图" else null,
-                    photoMeta = if (resolvedPhotoUrl != null) "本地相册上传" else null,
-                    photoCount = if (resolvedPhotoUrl != null) 1 else 0
+                    photoUrl = resolvedPhotoUrls.firstOrNull(),
+                    photoUrls = resolvedPhotoUrls,
+                    photoCaption = if (resolvedPhotoUrls.isNotEmpty()) "$shortMonthDay 个人手账配图" else null,
+                    photoMeta = if (resolvedPhotoUrls.isNotEmpty()) "本地相册上传" else null,
+                    photoCount = resolvedPhotoUrls.size
                 )
             } else {
                 JournalEntry(
@@ -1092,10 +1121,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     tags = listOf("今日日记", moodLabel),
                     content = finalContent,
                     location = location ?: "书房 · 静心斋",
-                    photoUrl = resolvedPhotoUrl,
-                    photoCaption = if (resolvedPhotoUrl != null) "$shortMonthDay 个人手账配图" else null,
-                    photoMeta = if (resolvedPhotoUrl != null) "本地相册上传" else null,
-                    photoCount = if (resolvedPhotoUrl != null) 1 else 0
+                    photoUrl = resolvedPhotoUrls.firstOrNull(),
+                    photoUrls = resolvedPhotoUrls,
+                    photoCaption = if (resolvedPhotoUrls.isNotEmpty()) "$shortMonthDay 个人手账配图" else null,
+                    photoMeta = if (resolvedPhotoUrls.isNotEmpty()) "本地相册上传" else null,
+                    photoCount = resolvedPhotoUrls.size
                 )
             }
 
@@ -1115,40 +1145,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 persist()
                 hasConfirmedEditTodayJournal = false
+                isDayDraftStaged = false
                 resetDayDraft()
                 isDayEditing = false
-                if (finish) {
-                    journalView = JournalViewMode.WEEK
-                    showToast("今日日记已保存！✨")
-                } else {
-                    showToast("今日日记已保存 ✨")
-                }
+                // 保存后停留在当前页面（不跳转），卡片通过同步逻辑展示已保存数据
+                showToast(if (finish) "今日日记已保存！✨" else "今日日记已保存 ✨")
             }.onFailure { showToast("日记保存失败：${it.message}") }
         }
     }
 
+    /**
+     * 更新已有日记。photoUrls 传 null 表示不改动配图；传空列表表示清空全部配图；其余为完整的新配图列表。
+     */
     fun updateJournalEntry(
         id: String,
         title: String? = null,
         content: String? = null,
         tags: List<String>? = null,
-        photoUrl: String? = null,
-        clearPhoto: Boolean = false,
+        photoUrls: List<String>? = null,
         photoCaption: String? = null,
-        photoMeta: String? = null,
-        photoCount: Int? = null
+        photoMeta: String? = null
     ) {
         val current = journals.firstOrNull { it.id == id } ?: return
         viewModelScope.launch {
-            val resolvedPhotoUrl = if (clearPhoto) null else persistPhotoLocal(photoUrl ?: current.photoUrl)
+            val resolvedPhotoUrls = if (photoUrls != null) {
+                photoUrls.mapNotNull { persistPhotoLocal(it) }.filter { it.isNotBlank() }
+            } else {
+                current.allPhotoUrls
+            }
             val updated = current.copy(
                 title = title ?: current.title,
                 content = content ?: current.content,
                 tags = tags ?: current.tags,
-                photoUrl = resolvedPhotoUrl,
-                photoCaption = if (clearPhoto) null else (photoCaption ?: current.photoCaption),
-                photoMeta = if (clearPhoto) null else (photoMeta ?: current.photoMeta),
-                photoCount = if (clearPhoto) 0 else (photoCount ?: current.photoCount)
+                photoUrl = resolvedPhotoUrls.firstOrNull(),
+                photoUrls = resolvedPhotoUrls,
+                photoCaption = if (resolvedPhotoUrls.isEmpty()) null else (photoCaption ?: current.photoCaption),
+                photoMeta = if (resolvedPhotoUrls.isEmpty()) null else (photoMeta ?: current.photoMeta),
+                photoCount = resolvedPhotoUrls.size
             )
             journalRepository.update(currentUserId, updated)
                 .onSuccess { saved ->
@@ -1320,7 +1353,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isSendingAi = false
             result.onSuccess { data ->
                 data.suggestedJournal?.id?.takeIf { it.isNotBlank() }?.let { id ->
-                    if (journals.none { it.id == id }) aiCreatedJournalIds.add(id)
+                    if (journals.none { it.id == id }) aiCreatedJournalIds = aiCreatedJournalIds + id
                 }
                 val aiMsg = ChatMessage(
                     id = "ai-$now",
@@ -1555,25 +1588,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return imageStore.persistLocal(photoUrl) ?: photoUrl
     }
 
-    /** 选图后立即展示，再后台复制到私有目录 filesDir/journal_images/，避免临时 URI 失效与 UI 卡顿。 */
-    fun updateDraftPhoto(photoUrl: String?) {
-        val requestId = ++latestDraftPhotoRequestId
-        if (photoUrl == null) {
-            draftPhotoUrl = null
-            persist()
-            return
-        }
-        draftPhotoUrl = photoUrl
+    /** 日视图草稿：追加一张或多张配图，先立即展示，再后台复制到私有目录 filesDir/journal_images/。 */
+    fun addDraftPhotos(photoUrls: List<String>) {
+        val cleaned = photoUrls.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return
+        draftPhotoUrls = draftPhotoUrls + cleaned
         persist()
         viewModelScope.launch {
-            val local = imageStore.persistLocal(photoUrl)
-            if (requestId == latestDraftPhotoRequestId &&
-                local != null &&
-                local != draftPhotoUrl
-            ) {
-                draftPhotoUrl = local
+            val replacements = cleaned.associateWith { imageStore.persistLocal(it) ?: it }
+            val next = draftPhotoUrls.map { replacements[it] ?: it }
+            if (next != draftPhotoUrls) {
+                draftPhotoUrls = next
                 persist()
             }
+        }
+    }
+
+    /** 日视图草稿：删除指定位置配图（仅编辑态调用）。 */
+    fun removeDraftPhoto(index: Int) {
+        if (index !in draftPhotoUrls.indices) return
+        draftPhotoUrls = draftPhotoUrls.filterIndexed { i, _ -> i != index }
+        persist()
+    }
+
+    /**
+     * 日视图卡片配图删除：
+     * 编辑态删草稿里的图；预览态直接同步删除今日已保存日记里的对应图片并持久化。
+     */
+    fun removeDayPhoto(index: Int) {
+        val todayEntry = todayJournalEntry()
+        if (!isDayEditing && todayEntry != null) {
+            val current = todayEntry.allPhotoUrls
+            if (index !in current.indices) return
+            val next = current.filterIndexed { i, _ -> i != index }
+            draftPhotoUrls = next
+            updateJournalEntry(todayEntry.id, photoUrls = next)
+        } else {
+            removeDraftPhoto(index)
         }
     }
 
@@ -1864,6 +1915,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         put("content", j.content)
         put("location", j.location)
         put("photoUrl", j.photoUrl ?: "")
+        put("photoUrls", JSONArray(j.photoUrls))
         put("photoCaption", j.photoCaption ?: "")
         put("photoMeta", j.photoMeta ?: "")
         put("photoCount", j.photoCount)
@@ -1878,6 +1930,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val rawDayNum = o.optInt("dayNum", -1)
+        val photoUrlsArr = o.optJSONArray("photoUrls")
+        val photoUrlsList = mutableListOf<String>()
+        if (photoUrlsArr != null) {
+            for (pIdx in 0 until photoUrlsArr.length()) {
+                val url = photoUrlsArr.optString(pIdx).trim()
+                if (url.isNotEmpty()) photoUrlsList.add(url)
+            }
+        }
+        val hasStoredPhotoUrls = photoUrlsList.isNotEmpty()
+        val legacyPhotoUrl = o.optString("photoUrl").ifBlank { null }
+        if (photoUrlsList.isEmpty() && legacyPhotoUrl != null) {
+            photoUrlsList.add(legacyPhotoUrl)
+        }
         return JournalEntry(
             id = o.getString("id"),
             title = o.getString("title"),
@@ -1893,10 +1958,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             tags = tagsList,
             content = o.getString("content"),
             location = o.getString("location"),
-            photoUrl = o.optString("photoUrl").ifBlank { null },
+            photoUrl = photoUrlsList.firstOrNull(),
+            photoUrls = photoUrlsList,
             photoCaption = o.optString("photoCaption").ifBlank { null },
             photoMeta = o.optString("photoMeta").ifBlank { null },
-            photoCount = o.optInt("photoCount", 0)
+            photoCount = if (hasStoredPhotoUrls) photoUrlsList.size else o.optInt("photoCount", photoUrlsList.size)
         )
     }
 
@@ -1925,11 +1991,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshotInspDate = java.time.LocalDate.now().toString()
         val snapshotInspText = homeInspirationText
         val snapshotInspMood = homeInspirationMood
-        val snapshotInspPhoto = homeInspirationPhotoUrl
+        val snapshotInspPhotos = homeInspirationPhotoUrls
         val snapshotInspLoc = homeInspirationLocation
         val snapshotInspSaved = homeInspirationSaved
         val snapshotTodayWeather = todayWeatherLabel
         val snapshotUseMock = useMockData
+        val snapshotDraftStaged = isDayDraftStaged
+        val snapshotDraftTitle = draftTitle
+        val snapshotDraftContent = draftContent
+        val snapshotDraftMood = draftMood
+        val snapshotDraftPhotos = draftPhotoUrls
+        val snapshotDraftLocation = draftLocation
 
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -1991,11 +2063,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 put("date", snapshotInspDate)
                                 put("text", snapshotInspText)
                                 put("mood", snapshotInspMood)
-                                put("photoUrl", snapshotInspPhoto ?: "")
+                                put("photoUrl", snapshotInspPhotos.firstOrNull() ?: "")
+                                put("photoUrls", JSONArray(snapshotInspPhotos))
                                 put("location", snapshotInspLoc ?: "")
                                 put("saved", snapshotInspSaved)
                                 put("weatherLabel", snapshotTodayWeather)
                             })
+                            if (snapshotDraftStaged) {
+                                put("dayDraft", JSONObject().apply {
+                                    put("title", snapshotDraftTitle)
+                                    put("content", snapshotDraftContent)
+                                    put("mood", snapshotDraftMood)
+                                    put("photos", JSONArray(snapshotDraftPhotos))
+                                    put("location", snapshotDraftLocation ?: "")
+                                })
+                            }
                         }
                         prefs.edit().putString("state_v1", root.toString()).commit()
                         latestWrittenSequence = seq
@@ -2080,6 +2162,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 recentLocations = list.take(12)
             }
+            // 恢复本地暂存的今日日记草稿（未写入数据库）
+            root.optJSONObject("dayDraft")?.let { draftObj ->
+                val stagedPhotos = mutableListOf<String>()
+                draftObj.optJSONArray("photos")?.let { arr ->
+                    for (pIdx in 0 until arr.length()) {
+                        val url = arr.optString(pIdx).trim()
+                        if (url.isNotEmpty()) stagedPhotos.add(url)
+                    }
+                }
+                draftTitle = draftObj.optString("title", "")
+                draftContent = draftObj.optString("content", "")
+                draftMood = draftObj.optString("mood").ifBlank { "宁静专注" }
+                draftPhotoUrls = stagedPhotos
+                draftLocation = draftObj.optString("location").ifBlank { null }
+                isDayDraftStaged = true
+                isDayEditing = true
+            }
             if (allowCachedContent && root.has("journals")) {
                 root.optJSONArray("journals")?.let { arr ->
                     val list = mutableListOf<JournalEntry>()
@@ -2093,7 +2192,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (list.any { isTodayJournal(it) } &&
                         draftTitle.isBlank() &&
                         draftContent.isBlank() &&
-                        draftPhotoUrl == null
+                        draftPhotoUrls.isEmpty()
                     ) {
                         isDayEditing = false
                     }
@@ -2127,7 +2226,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val todayIso = java.time.LocalDate.now().toString()
                 homeInspirationText = insp.optString("text", "")
                 homeInspirationMood = insp.optString("mood").ifBlank { "宁静专注" }
-                homeInspirationPhotoUrl = insp.optString("photoUrl").ifBlank { null }
+                val inspPhotos = mutableListOf<String>()
+                insp.optJSONArray("photoUrls")?.let { arr ->
+                    for (pIdx in 0 until arr.length()) {
+                        val url = arr.optString(pIdx).trim()
+                        if (url.isNotEmpty()) inspPhotos.add(url)
+                    }
+                }
+                if (inspPhotos.isEmpty()) {
+                    insp.optString("photoUrl").trim().takeIf { it.isNotEmpty() }?.let { inspPhotos.add(it) }
+                }
+                homeInspirationPhotoUrls = inspPhotos
                 homeInspirationLocation = insp.optString("location").ifBlank { null }
                 homeInspirationSaved = insp.optBoolean("saved", false)
                 if (savedDate == todayIso) {

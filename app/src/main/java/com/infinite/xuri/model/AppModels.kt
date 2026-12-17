@@ -123,8 +123,18 @@ data class JournalEntry(
     val photoUrl: String? = null,
     val photoCaption: String? = null,
     val photoMeta: String? = null,
-    val photoCount: Int = 0
-)
+    val photoCount: Int = 0,
+    /** 全部配图（多图）；为空时回退到单图 photoUrl（兼容旧数据与假数据）。 */
+    val photoUrls: List<String> = emptyList()
+) {
+    val allPhotoUrls: List<String>
+        get() = photoUrls.filter { it.isNotBlank() }
+            .ifEmpty { listOfNotNull(photoUrl?.takeIf { it.isNotBlank() }) }
+
+    /** 卡片上展示的图片总数：多图以真实数量为准，假数据仍可显示 photoCount 角标。 */
+    val displayedPhotoCount: Int
+        get() = if (photoUrls.isNotEmpty()) photoUrls.count { it.isNotBlank() } else maxOf(allPhotoUrls.size, photoCount)
+}
 
 data class ChatCardTodo(
     val title: String,

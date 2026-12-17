@@ -48,7 +48,9 @@ fun AiChatScreen(
     onSendMessage: (String) -> Unit,
     onSaveTodoFromAi: (ChatCardTodo) -> Unit,
     onSaveJournalFromAi: (ChatCardJournal) -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    existingJournalIds: Set<String> = emptySet(),
+    aiCreatedJournalIds: Set<String> = emptySet()
 ) {
     val activeSession = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.first()
     var inputText by remember { mutableStateOf("") }
@@ -150,7 +152,9 @@ fun AiChatScreen(
                 ChatMessageRow(
                     msg = msg,
                     onSaveTodo = onSaveTodoFromAi,
-                    onSaveJournal = onSaveJournalFromAi
+                    onSaveJournal = onSaveJournalFromAi,
+                    existingJournalIds = existingJournalIds,
+                    aiCreatedJournalIds = aiCreatedJournalIds
                 )
             }
 
@@ -335,7 +339,9 @@ fun AiChatScreen(
 private fun ChatMessageRow(
     msg: ChatMessage,
     onSaveTodo: (ChatCardTodo) -> Unit,
-    onSaveJournal: (ChatCardJournal) -> Unit
+    onSaveJournal: (ChatCardJournal) -> Unit,
+    existingJournalIds: Set<String> = emptySet(),
+    aiCreatedJournalIds: Set<String> = emptySet()
 ) {
     if (msg.isUser) {
         Row(
@@ -461,6 +467,9 @@ private fun ChatMessageRow(
                         }
 
                         msg.journalCard?.let { journal ->
+                            val isExistingSavedJournal = !journal.id.isNullOrBlank() &&
+                                    journal.id in existingJournalIds &&
+                                    journal.id !in aiCreatedJournalIds
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = WarmColors.SurfaceContainerLow,
@@ -480,7 +489,11 @@ private fun ChatMessageRow(
                                             modifier = Modifier.size(22.dp)
                                         )
                                         Text(
-                                            text = "生成随笔草稿 · ${journal.title}",
+                                            text = if (isExistingSavedJournal) {
+                                                "今日已有日记 · ${journal.title}"
+                                            } else {
+                                                "生成随笔草稿 · ${journal.title}"
+                                            },
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = WarmColors.CoffeePrimary,
@@ -494,7 +507,7 @@ private fun ChatMessageRow(
                                             modifier = Modifier.clickable { onSaveJournal(journal) }
                                         ) {
                                             Text(
-                                                text = "存入日记 ›",
+                                                text = if (isExistingSavedJournal) "查看/编辑 ›" else "存入日记 ›",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = WarmColors.CoffeePrimary,

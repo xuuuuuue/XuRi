@@ -72,7 +72,7 @@ fun HomeScreen(
     inspirationText: String,
     inspirationMood: String,
     todayWeatherLabel: String,
-    inspirationPhotoUrl: String?,
+    inspirationPhotoUrls: List<String>,
     inspirationLocation: String?,
     isInspirationSaved: Boolean,
     moodOptions: List<MoodOption>,
@@ -81,7 +81,8 @@ fun HomeScreen(
     onNavigateToPlan: () -> Unit,
     onUpdateInspirationText: (String) -> Unit,
     onUpdateInspirationMood: (String) -> Unit,
-    onUpdateInspirationPhoto: (String?) -> Unit,
+    onUpdateInspirationPhoto: (List<String>) -> Unit,
+    onRemoveInspirationPhoto: (Int) -> Unit = {},
     onUpdateInspirationLocation: (String?) -> Unit,
     onAddCustomMood: (emoji: String, label: String) -> Unit,
     onEditMood: (oldLabel: String, newEmoji: String, newLabel: String) -> Unit,
@@ -99,12 +100,12 @@ fun HomeScreen(
     val lastPhotoMemoryKeyRef = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+        contract = ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris ->
         isLaunchingPhotoPicker = false
-        if (uri != null) {
-            onUpdateInspirationPhoto(uri.toString())
-            onShowToast("已添加灵感配图 📷")
+        if (uris.isNotEmpty()) {
+            onUpdateInspirationPhoto(uris.map { it.toString() })
+            onShowToast(if (uris.size > 1) "已添加 ${uris.size} 张灵感配图 📷" else "已添加灵感配图 📷")
         }
     }
 
@@ -517,57 +518,64 @@ fun HomeScreen(
                         }
                     }
 
-                    if (inspirationPhotoUrl != null) {
-                        Box(
+                    if (inspirationPhotoUrls.isNotEmpty()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateContentSize(animationSpec = tween(180))
+                                .horizontalScroll(rememberScrollState())
+                                .animateContentSize(animationSpec = tween(180)),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val photoRequest = remember(inspirationPhotoUrl) {
-                                ImageRequest.Builder(context)
-                                    .data(inspirationPhotoUrl)
-                                    .size(256)
-                                    .apply {
-                                        lastPhotoMemoryKeyRef[0]?.let { placeholderMemoryCacheKey(it) }
+                            inspirationPhotoUrls.forEachIndexed { index, photoUrl ->
+                                key(photoUrl) {
+                                    val photoRequest = remember(photoUrl) {
+                                        ImageRequest.Builder(context)
+                                            .data(photoUrl)
+                                            .size(256)
+                                            .apply {
+                                                lastPhotoMemoryKeyRef[0]?.let { placeholderMemoryCacheKey(it) }
+                                            }
+                                            .build()
                                     }
-                                    .build()
-                            }
-                            Box(modifier = Modifier.size(68.dp)) {
-                                AsyncImage(
-                                    model = photoRequest,
-                                    contentDescription = "灵感配图",
-                                    contentScale = ContentScale.Crop,
-                                    onSuccess = { result ->
-                                        lastPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .border(
-                                            1.dp,
-                                            WarmColors.CoffeePrimary.copy(alpha = 0.15f),
-                                            RoundedCornerShape(12.dp)
+                                    Box(modifier = Modifier.size(68.dp)) {
+                                        AsyncImage(
+                                            model = photoRequest,
+                                            contentDescription = "灵感配图",
+                                            contentScale = ContentScale.Crop,
+                                            onSuccess = { result ->
+                                                lastPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .border(
+                                                    1.dp,
+                                                    WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                                    RoundedCornerShape(12.dp)
+                                                )
                                         )
-                                )
-                                Surface(
-                                    onClick = {
-                                        lastPhotoMemoryKeyRef[0] = null
-                                        onUpdateInspirationPhoto(null)
-                                    },
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(20.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "移除图片",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
+                                        Surface(
+                                            onClick = {
+                                                if (inspirationPhotoUrls.size == 1) lastPhotoMemoryKeyRef[0] = null
+                                                onRemoveInspirationPhoto(index)
+                                                onShowToast("已移除图片")
+                                            },
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(20.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "移除图片",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -602,7 +610,7 @@ fun HomeScreen(
                     val photoBtnColor by animateColorAsState(
                         targetValue = when {
                             isLaunchingPhotoPicker -> WarmColors.SurfaceContainerLow
-                            inspirationPhotoUrl != null -> WarmColors.AmberSoft.copy(alpha = 0.5f)
+                            inspirationPhotoUrls.isNotEmpty() -> WarmColors.AmberSoft.copy(alpha = 0.5f)
                             else -> WarmColors.CanvasCream
                         },
                         animationSpec = tween(160),

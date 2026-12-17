@@ -12,8 +12,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -144,7 +148,7 @@ fun JournalScreen(
     draftTitle: String,
     draftContent: String,
     draftMood: String,
-    draftPhotoUrl: String?,
+    draftPhotoUrls: List<String>,
     draftLocation: String?,
     isDayEditing: Boolean,
     streakDays: Int = 0,
@@ -157,24 +161,24 @@ fun JournalScreen(
     onJournalFabClick: () -> Unit,
     onToggleDayEditing: (Boolean) -> Unit,
     onUpdateDraft: (String?, String?, String?) -> Unit,
-    onUpdateDraftPhoto: (String?) -> Unit,
+    onAddDraftPhotos: (List<String>) -> Unit,
+    onRemoveDraftPhoto: (Int) -> Unit,
     onUpdateDraftLocation: (String?) -> Unit,
     onAddCustomMood: (emoji: String, label: String) -> Unit,
     onEditMood: (oldLabel: String, newEmoji: String, newLabel: String) -> Unit,
     onRecordLocation: (String) -> Unit = {},
     onCoordinatesResolved: (Double, Double) -> Unit = { _, _ -> },
-    onSaveDayDraft: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrl: String?, location: String?) -> Unit,
-    onSaveDayEntry: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrl: String?, location: String?) -> Unit,
+    onSaveDayDraft: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrls: List<String>, location: String?) -> Unit,
+    onSaveDayEntry: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrls: List<String>, location: String?) -> Unit,
+    onSyncTodayEntry: (JournalEntry) -> Unit = {},
     onUpdateEntry: (
         id: String,
         title: String?,
         content: String?,
         tags: List<String>?,
-        photoUrl: String?,
-        clearPhoto: Boolean,
+        photoUrls: List<String>?,
         photoCaption: String?,
-        photoMeta: String?,
-        photoCount: Int?
+        photoMeta: String?
     ) -> Unit,
     onDeleteEntry: (JournalEntry) -> Unit,
     onShowToast: (String) -> Unit
@@ -218,12 +222,12 @@ fun JournalScreen(
     val lastDraftPhotoMemoryKeyRef = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val dayPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+        contract = ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris ->
         isLaunchingDayPhotoPicker = false
-        if (uri != null) {
-            onUpdateDraftPhoto(uri.toString())
-            onShowToast("已添加本地配图 📷")
+        if (uris.isNotEmpty()) {
+            onAddDraftPhotos(uris.map { it.toString() })
+            onShowToast(if (uris.size > 1) "已添加 ${uris.size} 张照片 📷" else "已添加本地配图 📷")
         }
     }
 
@@ -777,7 +781,7 @@ fun JournalScreen(
                         todaySavedEntry != null &&
                         draftTitle.isBlank() &&
                         draftContent.isBlank() &&
-                        draftPhotoUrl == null
+                        draftPhotoUrls.isEmpty()
                 val displayedMoodLabel = if (isPreviewingSavedToday) {
                     todaySavedEntry!!.moodTag.removePrefix("心情 · ").trim().ifBlank { draftMood }
                 } else {
@@ -789,20 +793,27 @@ fun JournalScreen(
                     } else {
                         moodOptions.firstOrNull() ?: MoodOption("🌿", "宁静专注")
                     }
-                val displayedPhotoUrl = if (isPreviewingSavedToday) {
-                    draftPhotoUrl ?: todaySavedEntry?.photoUrl
+                val displayedPhotoUrls = if (isPreviewingSavedToday) {
+                    todaySavedEntry?.allPhotoUrls.orEmpty()
                 } else {
-                    draftPhotoUrl
+                    draftPhotoUrls
                 }
                 val displayedLocation = if (isPreviewingSavedToday) {
                     draftLocation ?: todaySavedEntry?.location?.ifBlank { null }
                 } else {
                     draftLocation
                 }
-                val displayedWeatherLabel = if (isPreviewingSavedToday && !todaySavedEntry?.weatherTag.isNullOrBlank()) {
-                    todaySavedEntry!!.weatherTag
+                val displayedWeatherLabel = if (todaySavedEntry != null && !todaySavedEntry.weatherTag.isNullOrBlank()) {
+                    todaySavedEntry.weatherTag
                 } else {
                     todayWeatherLabel
+                }
+                val saveTitle = draftTitle.trim().ifBlank { todaySavedEntry?.title.orEmpty() }
+                val saveContent = draftContent.trim().ifBlank { todaySavedEntry?.content.orEmpty() }
+
+                // 今日已保存日记发生变化（保存成功 / AI 编辑 / 详情页编辑等）时，草稿卡片自动与其同步
+                LaunchedEffect(todaySavedEntry) {
+                    todaySavedEntry?.let { onSyncTodayEntry(it) }
                 }
 
                 LazyColumn(
@@ -957,13 +968,13 @@ fun JournalScreen(
                                             color = WarmColors.CoffeePrimary,
                                             shadowElevation = 1.dp,
                                             modifier = Modifier.clickable {
-                                                onSaveDayDraft(
-                                                    draftTitle.trim(),
-                                                    draftContent.trim(),
+                                                onSaveDayEntry(
+                                                    saveTitle,
+                                                    saveContent,
                                                     chosenMood.label,
                                                     chosenMood.emoji,
-                                                    draftPhotoUrl,
-                                                    draftLocation
+                                                    displayedPhotoUrls,
+                                                    displayedLocation
                                                 )
                                             }
                                         ) {
@@ -1072,61 +1083,83 @@ fun JournalScreen(
                                     }
                                 }
 
-                                // Attached photo preview + fixed Today weather & location pills
-                                if (displayedPhotoUrl != null) {
-                                    Box(
+                                // Attached photo previews (supports multiple photos with per-photo delete)
+                                if (displayedPhotoUrls.isNotEmpty()) {
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .animateContentSize(animationSpec = tween(180))
+                                            .horizontalScroll(rememberScrollState())
+                                            .animateContentSize(animationSpec = tween(180)),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        val draftPhotoRequest = remember(displayedPhotoUrl) {
-                                            ImageRequest.Builder(context)
-                                                .data(displayedPhotoUrl)
-                                                .size(256)
-                                                .apply {
-                                                    lastDraftPhotoMemoryKeyRef[0]?.let {
-                                                        placeholderMemoryCacheKey(it)
-                                                    }
+                                        displayedPhotoUrls.forEachIndexed { index, photoUrl ->
+                                            key(photoUrl) {
+                                                val draftPhotoRequest = remember(photoUrl) {
+                                                    ImageRequest.Builder(context)
+                                                        .data(photoUrl)
+                                                        .size(256)
+                                                        .apply {
+                                                            lastDraftPhotoMemoryKeyRef[0]?.let {
+                                                                placeholderMemoryCacheKey(it)
+                                                            }
+                                                        }
+                                                        .build()
                                                 }
-                                                .build()
-                                        }
-                                        Box(modifier = Modifier.size(76.dp)) {
-                                            AsyncImage(
-                                                model = draftPhotoRequest,
-                                                contentDescription = "日记配图",
-                                                contentScale = ContentScale.Crop,
-                                                onSuccess = { result ->
-                                                    lastDraftPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
-                                                },
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .border(
-                                                        1.dp,
-                                                        WarmColors.CoffeePrimary.copy(alpha = 0.15f),
-                                                        RoundedCornerShape(12.dp)
+                                                Box(modifier = Modifier.size(76.dp)) {
+                                                    AsyncImage(
+                                                        model = draftPhotoRequest,
+                                                        contentDescription = "日记配图",
+                                                        contentScale = ContentScale.Crop,
+                                                        onSuccess = { result ->
+                                                            lastDraftPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
+                                                        },
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .border(
+                                                                1.dp,
+                                                                WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                                                RoundedCornerShape(12.dp)
+                                                            )
                                                     )
-                                            )
-                                            if (isDayEditing) {
-                                                Surface(
-                                                    onClick = {
-                                                        lastDraftPhotoMemoryKeyRef[0] = null
-                                                        onUpdateDraftPhoto(null)
-                                                    },
-                                                    shape = CircleShape,
-                                                    color = Color.Black.copy(alpha = 0.58f),
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(4.dp)
-                                                        .size(20.dp)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Close,
-                                                            contentDescription = "移除图片",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(12.dp)
-                                                        )
+                                                    if (displayedPhotoUrls.size > 1) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = Color.Black.copy(alpha = 0.55f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .padding(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "${index + 1}/${displayedPhotoUrls.size}",
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = Color.White,
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            if (displayedPhotoUrls.size == 1) lastDraftPhotoMemoryKeyRef[0] = null
+                                                            onRemoveDraftPhoto(index)
+                                                            onShowToast("已移除图片")
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = Color.Black.copy(alpha = 0.58f),
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(4.dp)
+                                                            .size(20.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Close,
+                                                                contentDescription = "移除图片",
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1139,7 +1172,21 @@ fun JournalScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    TodayWeatherPill(weatherLabel = displayedWeatherLabel)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "天气：",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = WarmColors.TextSecondary
+                                        )
+                                        TodayWeatherPill(
+                                            weatherLabel = displayedWeatherLabel,
+                                            showTodayBadge = false
+                                        )
+                                    }
                                     if (displayedLocation != null) {
                                         LocationTagPill(location = displayedLocation)
                                     }
@@ -1285,35 +1332,27 @@ fun JournalScreen(
 
                                     Button(
                                         onClick = {
-                                            if (!isDayEditing && todaySavedEntry != null) {
-                                                onToggleDayEditing(true)
-                                            } else {
-                                                onSaveDayEntry(
-                                                    draftTitle.trim(),
-                                                    draftContent.trim(),
-                                                    chosenMood.label,
-                                                    chosenMood.emoji,
-                                                    draftPhotoUrl,
-                                                    draftLocation
-                                                )
-                                            }
+                                            onSaveDayDraft(
+                                                saveTitle,
+                                                saveContent,
+                                                chosenMood.label,
+                                                chosenMood.emoji,
+                                                displayedPhotoUrls,
+                                                displayedLocation
+                                            )
                                         },
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary),
                                         contentPadding = PaddingValues(horizontal = 15.dp, vertical = 7.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (!isDayEditing && todaySavedEntry != null) Icons.Outlined.EditNote else Icons.Filled.Check,
+                                            imageVector = Icons.Filled.Check,
                                             contentDescription = null,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = when {
-                                                !isDayEditing && todaySavedEntry != null -> "编辑日记"
-                                                todaySavedEntry != null -> "保存修改"
-                                                else -> "完成创建"
-                                            },
+                                            text = "完成创建",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1323,8 +1362,11 @@ fun JournalScreen(
                         }
                     }
 
-                    // 3. Existing Saved Journal Cards (已有记录的日记卡片)
-                    if (entries.isNotEmpty()) {
+                    // 3. Existing Saved Journal Cards (已有记录的日记卡片，不含今天的日记)
+                    val otherEntries = entries.filterNot {
+                        it.monthKey == todayMonthKey && it.dayNum == today.dayOfMonth
+                    }
+                    if (otherEntries.isNotEmpty()) {
                         item {
                             Row(
                                 modifier = Modifier
@@ -1340,15 +1382,15 @@ fun JournalScreen(
                                     color = WarmColors.CoffeePrimary
                                 )
                                 Text(
-                                    text = "共 ${entries.size} 篇 · 点击查看详情",
+                                    text = "共 ${otherEntries.size} 篇 · 点击查看详情",
                                     fontSize = 12.sp,
                                     color = WarmColors.TextSecondary
                                 )
                             }
                         }
 
-                        items(entries.size, key = { "day-rec-${entries[it].id}" }) { idx ->
-                            val entry = entries[idx]
+                        items(otherEntries.size, key = { "day-rec-${otherEntries[it].id}" }) { idx ->
+                            val entry = otherEntries[idx]
                             TimelineJournalRecordCard(
                                 entry = entry,
                                 isFirst = idx == 0,
@@ -1708,20 +1750,41 @@ private fun TimelineJournalRecordCard(
                     lineHeight = 21.sp
                 )
 
-                if (entry.photoUrl != null) {
+                val cardPhotos = entry.allPhotoUrls
+                if (cardPhotos.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(140.dp)
                             .clip(RoundedCornerShape(10.dp))
                     ) {
-                        AsyncImage(
-                            model = entry.photoUrl,
-                            contentDescription = entry.photoCaption ?: entry.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (entry.photoCount > 0) {
+                        if (cardPhotos.size == 1) {
+                            AsyncImage(
+                                model = cardPhotos.first(),
+                                contentDescription = entry.photoCaption ?: entry.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                cardPhotos.take(3).forEach { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = entry.photoCaption ?: entry.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(96.dp)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
+                        }
+                        if (entry.displayedPhotoCount > 1) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = Color(0xFF1D1C15).copy(alpha = 0.65f),
@@ -1741,7 +1804,7 @@ private fun TimelineJournalRecordCard(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "${entry.photoCount} 张照片",
+                                        text = "${entry.displayedPhotoCount} 张照片",
                                         fontSize = 11.sp,
                                         color = Color.White
                                     )
@@ -1795,11 +1858,9 @@ private fun JournalDetailScreen(
         title: String?,
         content: String?,
         tags: List<String>?,
-        photoUrl: String?,
-        clearPhoto: Boolean,
+        photoUrls: List<String>?,
         photoCaption: String?,
-        photoMeta: String?,
-        photoCount: Int?
+        photoMeta: String?
     ) -> Unit,
     onDelete: (JournalEntry) -> Unit,
     onShowToast: (String) -> Unit
@@ -1815,30 +1876,42 @@ private fun JournalDetailScreen(
     var boldBody by remember(entry.id) { mutableStateOf(false) }
     var quoteStyle by remember(entry.id) { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
-    var lightboxImage by remember { mutableStateOf<String?>(null) }
+    var lightboxIndex by remember { mutableStateOf<Int?>(null) }
+    var replacePhotoIndex by remember { mutableStateOf(-1) }
+
+    val detailPhotos = entry.allPhotoUrls
 
     val detailPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+        contract = ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris ->
+        val replaceIndex = replacePhotoIndex
+        replacePhotoIndex = -1
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            val picked = uris.map { it.toString() }
+            val next = when {
+                replaceIndex in detailPhotos.indices -> detailPhotos.toMutableList().apply {
+                    set(replaceIndex, picked.first())
+                }
+                else -> detailPhotos + picked
             }
             onUpdate(
                 entry.id,
                 null,
                 null,
                 null,
-                uri.toString(),
-                false,
+                next,
                 "${entry.shortDate} 个人手账配图",
-                "本地相册上传",
-                1
+                "本地相册上传"
             )
-            onShowToast("配图已更新 ✨")
+            onShowToast(if (picked.size > 1 && replaceIndex !in detailPhotos.indices) "已添加 ${picked.size} 张配图 ✨" else "配图已更新 ✨")
         }
     }
 
@@ -1879,7 +1952,7 @@ private fun JournalDetailScreen(
                         color = if (isEditing) WarmColors.AmberGold.copy(alpha = 0.28f) else WarmColors.SurfaceContainerHigh,
                         modifier = Modifier.clickable {
                             if (isEditing) {
-                                onUpdate(entry.id, editTitle.trim(), editContent.trim(), null, null, false, null, null, null)
+                                onUpdate(entry.id, editTitle.trim(), editContent.trim(), null, null, null, null)
                                 isEditing = false
                                 onShowToast("修改已保存 ✨")
                             } else {
@@ -1901,7 +1974,7 @@ private fun JournalDetailScreen(
                         shape = CircleShape,
                         color = WarmColors.CoffeePrimary,
                         modifier = Modifier.clickable {
-                            onUpdate(entry.id, editTitle.trim(), editContent.trim(), null, null, false, null, null, null)
+                            onUpdate(entry.id, editTitle.trim(), editContent.trim(), null, null, null, null)
                             isEditing = false
                             onShowToast("修改已成功保存")
                         }
@@ -2122,8 +2195,16 @@ private fun JournalDetailScreen(
                         }
                     }
 
-                    // Polaroid Photo Card
-                    if (entry.photoUrl != null) {
+                    // Polaroid Photo Card (multi-photo pager)
+                    if (detailPhotos.isNotEmpty()) {
+                        val photoPagerState = rememberPagerState(initialPage = 0) { detailPhotos.size }
+                        val lastIndex = detailPhotos.size - 1
+                        LaunchedEffect(detailPhotos.size) {
+                            if (photoPagerState.currentPage > lastIndex) {
+                                photoPagerState.scrollToPage(lastIndex.coerceAtLeast(0))
+                            }
+                        }
+                        val currentPhotoIndex = photoPagerState.currentPage.coerceIn(0, lastIndex)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.White,
@@ -2138,12 +2219,20 @@ private fun JournalDetailScreen(
                                         .height(210.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                 ) {
-                                    AsyncImage(
-                                        model = entry.photoUrl,
-                                        contentDescription = entry.photoCaption ?: entry.title,
-                                        contentScale = ContentScale.Crop,
+                                    HorizontalPager(
+                                        state = photoPagerState,
                                         modifier = Modifier.fillMaxSize()
-                                    )
+                                    ) { page ->
+                                        val url = detailPhotos.getOrNull(page)
+                                        if (url != null) {
+                                            AsyncImage(
+                                                model = url,
+                                                contentDescription = entry.photoCaption ?: entry.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
                                     Surface(
                                         shape = CircleShape,
                                         color = Color.Black.copy(alpha = 0.6f),
@@ -2163,7 +2252,7 @@ private fun JournalDetailScreen(
                                                 modifier = Modifier.size(12.dp)
                                             )
                                             Text(
-                                                text = "1 / ${maxOf(entry.photoCount, 1)} 张",
+                                                text = "${currentPhotoIndex + 1} / ${detailPhotos.size} 张",
                                                 fontSize = 11.sp,
                                                 color = Color.White
                                             )
@@ -2179,12 +2268,13 @@ private fun JournalDetailScreen(
                                         PhotoOverlayButton(
                                             icon = Icons.Outlined.Fullscreen,
                                             tint = WarmColors.CoffeePrimary,
-                                            onClick = { lightboxImage = entry.photoUrl }
+                                            onClick = { lightboxIndex = currentPhotoIndex }
                                         )
                                         PhotoOverlayButton(
                                             icon = Icons.Outlined.Sync,
                                             tint = WarmColors.CoffeePrimary,
                                             onClick = {
+                                                replacePhotoIndex = currentPhotoIndex
                                                 detailPhotoPicker.launch(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                                 )
@@ -2194,10 +2284,35 @@ private fun JournalDetailScreen(
                                             icon = Icons.Outlined.Delete,
                                             tint = WarmColors.ErrorRed,
                                             onClick = {
-                                                onUpdate(entry.id, null, null, null, null, true, null, null, null)
-                                                onShowToast("已移除当前配图")
+                                                val next = detailPhotos.filterIndexed { i, _ -> i != currentPhotoIndex }
+                                                onUpdate(entry.id, null, null, null, next, null, null)
+                                                onShowToast(
+                                                    if (next.isEmpty()) "已移除全部配图" else "已移除第 ${currentPhotoIndex + 1} 张配图"
+                                                )
                                             }
                                         )
+                                    }
+
+                                    if (detailPhotos.size > 1) {
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            detailPhotos.indices.forEach { idx ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(if (idx == currentPhotoIndex) 7.dp else 5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (idx == currentPhotoIndex) Color.White
+                                                            else Color.White.copy(alpha = 0.5f)
+                                                        )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2254,6 +2369,7 @@ private fun JournalDetailScreen(
                                 )
                             }
                             .clickable {
+                                replacePhotoIndex = -1
                                 detailPhotoPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -2292,7 +2408,7 @@ private fun JournalDetailScreen(
                                         color = WarmColors.CoffeePrimary
                                     )
                                     Text(
-                                        text = "从相册选择照片，记录此刻光影",
+                                        text = "从相册选择照片，支持一次添加多张",
                                         fontSize = 11.5.sp,
                                         color = WarmColors.TextSecondary
                                     )
@@ -2399,7 +2515,7 @@ private fun JournalDetailScreen(
                     onClick = {
                         val trimmed = newTag.trim()
                         if (trimmed.isNotEmpty()) {
-                            onUpdate(entry.id, null, null, entry.tags + trimmed, null, false, null, null, null)
+                            onUpdate(entry.id, null, null, entry.tags + trimmed, null, null, null)
                             onShowToast("已添加标签 #$trimmed")
                         }
                         showAddTagDialog = false
@@ -2413,29 +2529,61 @@ private fun JournalDetailScreen(
         )
     }
 
-    if (lightboxImage != null) {
+    if (lightboxIndex != null && detailPhotos.isNotEmpty()) {
+        val startPage = (lightboxIndex ?: 0).coerceIn(0, detailPhotos.lastIndex)
+        val lightboxPagerState = rememberPagerState(initialPage = startPage) { detailPhotos.size }
         Dialog(
-            onDismissRequest = { lightboxImage = null },
+            onDismissRequest = { lightboxIndex = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
-                    .clickable { lightboxImage = null },
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .clickable { lightboxIndex = null },
                 contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = lightboxImage,
-                    contentDescription = "大图预览",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                )
+                HorizontalPager(
+                    state = lightboxPagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val url = detailPhotos.getOrNull(page)
+                    if (url != null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = url,
+                                contentDescription = "大图预览",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                            )
+                        }
+                    }
+                }
+                if (detailPhotos.size > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp)
+                    ) {
+                        Text(
+                            text = "${lightboxPagerState.currentPage + 1} / ${detailPhotos.size}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
                 IconButton(
-                    onClick = { lightboxImage = null },
+                    onClick = { lightboxIndex = null },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(20.dp)

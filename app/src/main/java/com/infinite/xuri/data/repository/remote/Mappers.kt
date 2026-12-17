@@ -185,9 +185,37 @@ private fun parseCreatedAt(iso: String?): ZonedDateTime? {
         }.getOrNull()
 }
 
+/**
+ * 后端 journals 只有单个 image_url 字段：单图直接存 URL；多图把 URL 列表序列化为 JSON 数组字符串存入。
+ */
+fun decodeImageUrls(raw: String?): List<String> {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return emptyList()
+    if (text.startsWith("[")) {
+        val parsed = runCatching {
+            val arr = org.json.JSONArray(text)
+            (0 until arr.length()).mapNotNull { idx ->
+                arr.optString(idx).trim().takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
+        if (!parsed.isNullOrEmpty()) return parsed
+    }
+    return listOf(text)
+}
+
+fun encodeImageUrls(urls: List<String>): String? {
+    val clean = urls.map { it.trim() }.filter { it.isNotEmpty() }
+    return when (clean.size) {
+        0 -> null
+        1 -> clean.first()
+        else -> org.json.JSONArray().apply { clean.forEach { put(it) } }.toString()
+    }
+}
+
 fun JournalResponseDto.toJournalEntry(): JournalEntry {
     val dt = parseCreatedAt(createdAt)
     val today = java.time.LocalDate.now()
+    val imageUrls = decodeImageUrls(imageUrl)
     return JournalEntry(
         id = id.orEmpty(),
         title = title ?: "无题日记",
@@ -206,10 +234,11 @@ fun JournalResponseDto.toJournalEntry(): JournalEntry {
         tags = tags ?: emptyList(),
         content = content.orEmpty(),
         location = location.orEmpty(),
-        photoUrl = imageUrl,
+        photoUrl = imageUrls.firstOrNull(),
         photoCaption = null,
         photoMeta = null,
-        photoCount = if (imageUrl != null) 1 else 0
+        photoCount = imageUrls.size,
+        photoUrls = imageUrls
     )
 }
 
@@ -217,7 +246,7 @@ fun JournalEntry.toCreateRequest(userId: String): JournalCreateRequest = Journal
     userId = userId,
     title = title,
     content = content,
-    imageUrl = photoUrl,
+    imageUrl = encodeImageUrls(allPhotoUrls),
     mood = mood,
     moodTag = moodTag,
     weatherTag = weatherTag.ifBlank { null },
@@ -228,7 +257,8 @@ fun JournalEntry.toCreateRequest(userId: String): JournalCreateRequest = Journal
 fun JournalEntry.toUpdateRequest(): JournalUpdateRequest = JournalUpdateRequest(
     title = title,
     content = content,
-    imageUrl = photoUrl,
+    // 后端用空串/null 清空 image_url；Gson 默认不序列化 null，所以用空串显式表示已清空配图
+    imageUrl = encodeImageUrls(allPhotoUrls) ?: "",
     mood = mood,
     moodTag = moodTag,
     weatherTag = weatherTag.ifBlank { null },

@@ -187,7 +187,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         inspirationText = viewModel.homeInspirationText,
                         inspirationMood = viewModel.homeInspirationMood,
                         todayWeatherLabel = viewModel.todayWeatherLabel,
-                        inspirationPhotoUrl = viewModel.homeInspirationPhotoUrl,
+                        inspirationPhotoUrls = viewModel.homeInspirationPhotoUrls,
                         inspirationLocation = viewModel.homeInspirationLocation,
                         isInspirationSaved = viewModel.homeInspirationSaved,
                         moodOptions = viewModel.recentMoodOptions(limit = 3),
@@ -196,7 +196,8 @@ fun MainScreen(viewModel: AppViewModel) {
                         onNavigateToPlan = { viewModel.selectTab(TabId.PLAN) },
                         onUpdateInspirationText = viewModel::updateHomeInspirationText,
                         onUpdateInspirationMood = viewModel::updateHomeInspirationMood,
-                        onUpdateInspirationPhoto = viewModel::updateHomeInspirationPhoto,
+                        onUpdateInspirationPhoto = viewModel::addHomeInspirationPhotos,
+                        onRemoveInspirationPhoto = viewModel::removeHomeInspirationPhoto,
                         onUpdateInspirationLocation = viewModel::updateHomeInspirationLocation,
                         onAddCustomMood = { emoji, label ->
                             viewModel.addCustomMoodOption(emoji, label, selectForHome = true)
@@ -219,7 +220,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         draftTitle = viewModel.draftTitle,
                         draftContent = viewModel.draftContent,
                         draftMood = viewModel.draftMood,
-                        draftPhotoUrl = viewModel.draftPhotoUrl,
+                        draftPhotoUrls = viewModel.draftPhotoUrls,
                         draftLocation = viewModel.draftLocation,
                         isDayEditing = viewModel.isDayEditing,
                         streakDays = viewModel.profile.streakDays,
@@ -236,7 +237,8 @@ fun MainScreen(viewModel: AppViewModel) {
                             if (content != null) viewModel.draftContent = content
                             if (mood != null) viewModel.updateDraftMood(mood)
                         },
-                        onUpdateDraftPhoto = viewModel::updateDraftPhoto,
+                        onAddDraftPhotos = viewModel::addDraftPhotos,
+                        onRemoveDraftPhoto = viewModel::removeDayPhoto,
                         onUpdateDraftLocation = { viewModel.draftLocation = it },
                         onAddCustomMood = { emoji, label ->
                             viewModel.addCustomMoodOption(emoji, label, selectForHome = false)
@@ -248,6 +250,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         onCoordinatesResolved = viewModel::refreshWeatherForCoordinates,
                         onSaveDayDraft = viewModel::saveDayDraft,
                         onSaveDayEntry = viewModel::saveDayEntry,
+                        onSyncTodayEntry = viewModel::syncDayDraftFromEntry,
                         onUpdateEntry = viewModel::updateJournalEntry,
                         onDeleteEntry = viewModel::deleteJournalEntry,
                         onShowToast = viewModel::showToast
@@ -264,7 +267,9 @@ fun MainScreen(viewModel: AppViewModel) {
                         onSendMessage = viewModel::sendAiMessage,
                         onSaveTodoFromAi = viewModel::saveTodoFromAi,
                         onSaveJournalFromAi = viewModel::saveJournalFromAi,
-                        onShowToast = viewModel::showToast
+                        onShowToast = viewModel::showToast,
+                        existingJournalIds = viewModel.journals.map { it.id }.toSet(),
+                        aiCreatedJournalIds = viewModel.aiCreatedJournalIds.toSet()
                     )
 
                     TabId.PLAN -> TodoScreen(
@@ -1113,7 +1118,7 @@ fun MainScreen(viewModel: AppViewModel) {
         val titlePart = todayEntry?.title?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: ""
         val timePart = todayEntry?.time?.takeIf { it.isNotBlank() }?.let { "（$it 更新）" } ?: ""
         val hasInspiration = viewModel.homeInspirationText.isNotBlank() ||
-                viewModel.homeInspirationPhotoUrl != null ||
+                viewModel.homeInspirationPhotoUrls.isNotEmpty() ||
                 viewModel.homeInspirationLocation != null
         AlertDialog(
             onDismissRequest = viewModel::dismissTodayExistsDialog,
