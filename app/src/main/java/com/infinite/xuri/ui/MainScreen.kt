@@ -140,9 +140,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         if (activeTab == TabId.HOME && isFabMenuOpen) {
                             FabActionPill(label = "写日记", icon = Icons.Outlined.EditNote) {
                                 isFabMenuOpen = false
-                                viewModel.isDayEditing = true
-                                viewModel.changeJournalView(JournalViewMode.DAY)
-                                viewModel.selectTab(TabId.JOURNAL)
+                                viewModel.handleJournalFab()
                             }
                             FabActionPill(label = "加待办", icon = Icons.Outlined.CheckCircle) {
                                 isFabMenuOpen = false
@@ -187,14 +185,27 @@ fun MainScreen(viewModel: AppViewModel) {
                         profile = viewModel.profile,
                         todos = viewModel.todos,
                         inspirationText = viewModel.homeInspirationText,
+                        inspirationMood = viewModel.homeInspirationMood,
+                        todayWeatherLabel = viewModel.todayWeatherLabel,
                         inspirationPhotoUrl = viewModel.homeInspirationPhotoUrl,
                         inspirationLocation = viewModel.homeInspirationLocation,
                         isInspirationSaved = viewModel.homeInspirationSaved,
+                        moodOptions = viewModel.recentMoodOptions(limit = 3),
+                        recentLocations = viewModel.recentLocations,
                         onToggleTodo = viewModel::toggleTodo,
                         onNavigateToPlan = { viewModel.selectTab(TabId.PLAN) },
                         onUpdateInspirationText = viewModel::updateHomeInspirationText,
+                        onUpdateInspirationMood = viewModel::updateHomeInspirationMood,
                         onUpdateInspirationPhoto = viewModel::updateHomeInspirationPhoto,
                         onUpdateInspirationLocation = viewModel::updateHomeInspirationLocation,
+                        onAddCustomMood = { emoji, label ->
+                            viewModel.addCustomMoodOption(emoji, label, selectForHome = true)
+                        },
+                        onEditMood = { oldLabel, newEmoji, newLabel ->
+                            viewModel.editMoodOption(oldLabel, newEmoji, newLabel, selectForHome = true)
+                        },
+                        onRecordLocation = viewModel::addRecentLocation,
+                        onCoordinatesResolved = viewModel::refreshWeatherForCoordinates,
                         onSaveInspirationDraft = viewModel::saveHomeInspirationDraft,
                         onTransferToJournal = viewModel::transferInspirationToJournal,
                         onShowToast = viewModel::showToast,
@@ -212,18 +223,29 @@ fun MainScreen(viewModel: AppViewModel) {
                         draftLocation = viewModel.draftLocation,
                         isDayEditing = viewModel.isDayEditing,
                         streakDays = viewModel.profile.streakDays,
+                        todayWeatherLabel = viewModel.todayWeatherLabel,
+                        moodOptions = viewModel.customMoodOptions,
+                        recentLocations = viewModel.recentLocations,
                         onChangeView = viewModel::changeJournalView,
                         startEditing = viewModel.journalStartEditing,
                         onOpenDetail = { id -> viewModel.openJournalDetail(id) },
                         onJournalFabClick = viewModel::handleJournalFab,
-                        onToggleDayEditing = { viewModel.isDayEditing = it },
+                        onToggleDayEditing = viewModel::requestToggleDayEditing,
                         onUpdateDraft = { title, content, mood ->
                             if (title != null) viewModel.draftTitle = title
                             if (content != null) viewModel.draftContent = content
-                            if (mood != null) viewModel.draftMood = mood
+                            if (mood != null) viewModel.updateDraftMood(mood)
                         },
                         onUpdateDraftPhoto = viewModel::updateDraftPhoto,
                         onUpdateDraftLocation = { viewModel.draftLocation = it },
+                        onAddCustomMood = { emoji, label ->
+                            viewModel.addCustomMoodOption(emoji, label, selectForHome = false)
+                        },
+                        onEditMood = { oldLabel, newEmoji, newLabel ->
+                            viewModel.editMoodOption(oldLabel, newEmoji, newLabel, selectForHome = false)
+                        },
+                        onRecordLocation = viewModel::addRecentLocation,
+                        onCoordinatesResolved = viewModel::refreshWeatherForCoordinates,
                         onSaveDayDraft = viewModel::saveDayDraft,
                         onSaveDayEntry = viewModel::saveDayEntry,
                         onUpdateEntry = viewModel::updateJournalEntry,
@@ -758,11 +780,10 @@ fun MainScreen(viewModel: AppViewModel) {
                     tagRows = tagRows,
                     selectedKeyProvider = { selectedTagKey },
                     onTagClick = { tag ->
-                        if (tag.builtIn == TodoCategory.OTHER) {
-                            showCustomCategoryDialog = true
-                        } else {
-                            selectedTagKey = tag.key
-                        }
+                        selectedTagKey = tag.key
+                    },
+                    onAddCustomCategoryClick = {
+                        showCustomCategoryDialog = true
                     }
                 )
 
@@ -964,22 +985,23 @@ fun MainScreen(viewModel: AppViewModel) {
                 0xFFD81B60L
             )
             var chosenColorHex by remember { mutableStateOf(colorChoices.first()) }
+            val previewColor = Color(chosenColorHex)
             AlertDialog(
                 onDismissRequest = { showCustomCategoryDialog = false },
                 containerColor = WarmColors.SurfaceWhite,
-                title = { Text("自定义分类标签", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+                title = { Text("新建分类标签", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedTextField(
                             value = customCatTitle,
-                            onValueChange = { customCatTitle = it },
-                            label = { Text("分类标题 *") },
+                            onValueChange = { customCatTitle = it.take(12) },
+                            label = { Text("分类名称 *") },
                             placeholder = { Text("例如：阅读、健身、灵感...") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "选择标签颜色",
+                            text = "选择按钮颜色",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = WarmColors.TextSecondary
@@ -1015,6 +1037,31 @@ fun MainScreen(viewModel: AppViewModel) {
                                 }
                             }
                         }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "按钮预览：",
+                                fontSize = 12.sp,
+                                color = WarmColors.TextSecondary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(TagPillShape)
+                                    .background(previewColor.copy(alpha = 0.14f))
+                                    .border(1.dp, previewColor.copy(alpha = 0.55f), TagPillShape)
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = customCatTitle.trim().ifEmpty { "新分类" },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = previewColor
+                                )
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -1022,7 +1069,7 @@ fun MainScreen(viewModel: AppViewModel) {
                         onClick = {
                             val trimmed = customCatTitle.trim()
                             if (trimmed.isBlank()) {
-                                viewModel.showToast("请先输入分类标题哦 ✍️")
+                                viewModel.showToast("请先输入分类名称哦 ✍️")
                             } else {
                                 val created = viewModel.addCustomTodoCategory(trimmed, chosenColorHex)
                                 selectedTagKey = created.id
@@ -1030,17 +1077,11 @@ fun MainScreen(viewModel: AppViewModel) {
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
-                    ) { Text("添加并使用") }
+                    ) { Text("确定添加") }
                 },
                 dismissButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = {
-                                selectedTagKey = TodoCategory.OTHER.name
-                                showCustomCategoryDialog = false
-                            }
-                        ) { Text("仅选「其他」") }
-                        TextButton(onClick = { showCustomCategoryDialog = false }) { Text("取消") }
+                    TextButton(onClick = { showCustomCategoryDialog = false }) {
+                        Text("取消", color = WarmColors.TextSecondary)
                     }
                 }
             )
@@ -1066,53 +1107,67 @@ fun MainScreen(viewModel: AppViewModel) {
         )
     }
 
-    // Today Journal Exists Dialog
+    // Unified Today Journal Exists Dialog (handles Journal FAB / Day Editor / Home Inspiration / Home Write FAB)
     if (viewModel.isTodayExistsDialogOpen) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissTodayExistsDialog,
-            containerColor = WarmColors.CanvasCream,
-            title = { Text("提示", fontWeight = FontWeight.Bold) },
-            text = { Text("今日已创建日记，是否要进入编辑日记页面？") },
-            confirmButton = {
-                Button(
-                    onClick = viewModel::confirmEnterDayEditor,
-                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
-                ) { Text("是") }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissTodayExistsDialog) { Text("否") }
-            }
-        )
-    }
-
-    // Inspiration Transfer -> Today Journal Exists Reminder Dialog
-    if (viewModel.isInspirationTodayExistsDialogOpen) {
         val todayEntry = viewModel.todayJournalEntry()
+        val titlePart = todayEntry?.title?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: ""
+        val timePart = todayEntry?.time?.takeIf { it.isNotBlank() }?.let { "（$it 更新）" } ?: ""
         val hasInspiration = viewModel.homeInspirationText.isNotBlank() ||
                 viewModel.homeInspirationPhotoUrl != null ||
                 viewModel.homeInspirationLocation != null
         AlertDialog(
-            onDismissRequest = viewModel::dismissInspirationTodayExistsDialog,
+            onDismissRequest = viewModel::dismissTodayExistsDialog,
             containerColor = WarmColors.CanvasCream,
-            title = { Text("今日已有日记提醒", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "今日已有日记",
+                        fontWeight = FontWeight.Bold,
+                        color = WarmColors.CoffeePrimary
+                    )
+                    IconButton(
+                        onClick = viewModel::dismissTodayExistsDialog,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "取消",
+                            tint = WarmColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
             text = {
-                val titlePart = todayEntry?.title?.takeIf { it.isNotBlank() }?.let { "《$it》" } ?: ""
                 Text(
-                    if (hasInspiration) {
-                        "今天已创建日记${titlePart}。是否前往今日日记编辑页并导入当前灵感内容？"
-                    } else {
-                        "今天已创建日记${titlePart}，是否前往今日日记编辑页？"
+                    text = when {
+                        viewModel.pendingInspirationTransfer && hasInspiration ->
+                            "今日已创建日记${titlePart}${timePart}，当前准备将首页灵感写入日记。请选择删除原日记后新建，或直接编辑原日记。"
+                        viewModel.pendingInspirationTransfer ->
+                            "今日已创建日记${titlePart}${timePart}。请选择删除原日记后新建，或直接编辑原日记。"
+                        viewModel.pendingDaySaveConfirm ->
+                            "今日已记录日记${titlePart}${timePart}，当前操作暂未覆盖原内容。请选择删除原日记后新建，或直接编辑原日记。"
+                        else ->
+                            "今日已创建日记${titlePart}${timePart}，不可直接重复覆盖。请选择删除原日记后新建，或进入编辑日记。"
                     }
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = viewModel::confirmTransferInspirationToJournal,
+                    onClick = viewModel::confirmEnterDayEditor,
                     colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
-                ) { Text(if (hasInspiration) "导入并编辑" else "前往编辑") }
+                ) { Text("编辑日记") }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissInspirationTodayExistsDialog) { Text("取消") }
+                OutlinedButton(
+                    onClick = viewModel::deleteOriginalTodayJournal,
+                    border = BorderStroke(1.dp, WarmColors.ErrorRed.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmColors.ErrorRed)
+                ) { Text("删除原日记") }
             }
         )
     }
@@ -1336,16 +1391,48 @@ private val UnselectedTagBorderColor = WarmColors.SurfaceContainerHighest
 private fun TodoCategorySelector(
     tagRows: List<List<SelectableTodoTag>>,
     selectedKeyProvider: () -> String,
-    onTagClick: (SelectableTodoTag) -> Unit
+    onTagClick: (SelectableTodoTag) -> Unit,
+    onAddCustomCategoryClick: () -> Unit
 ) {
     val selectedKey = selectedKeyProvider()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "选择分类",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = WarmColors.TextSecondary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "选择分类",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WarmColors.TextSecondary
+            )
+            Surface(
+                shape = CircleShape,
+                color = WarmColors.AmberSoft.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.25f)),
+                modifier = Modifier.clickable(onClick = onAddCustomCategoryClick)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "新建分类",
+                        tint = WarmColors.CoffeePrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "新建分类",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WarmColors.CoffeePrimary
+                    )
+                }
+            }
+        }
 
         tagRows.forEach { rowTags ->
             Row(

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.infinite.xuri.BuildConfig
 import com.infinite.xuri.data.image.LocalImageStore
 import com.infinite.xuri.data.local.AppDatabase
+import com.infinite.xuri.data.location.DeviceLocationHelper
 import com.infinite.xuri.data.local.ChatDao
 import com.infinite.xuri.data.local.ChatMessageEntity
 import com.infinite.xuri.data.local.ChatSessionEntity
@@ -41,6 +42,13 @@ import java.util.UUID
 
 private const val NEW_CHAT_TITLE = "新的手账对话"
 private const val WELCOME_TEXT = "你好呀！我已经准备好倾听你的想法了。无论是整理今日待办、润色一段心情日记，还是聊聊此刻的思绪，都可以直接告诉我。"
+private val DEFAULT_MOOD_OPTIONS = listOf(
+    MoodOption("🌿", "宁静专注"),
+    MoodOption("☕", "醇香晨咖"),
+    MoodOption("🌤️", "微风晴朗"),
+    MoodOption("✨", "灵感闪现")
+)
+private val COORDINATE_PAIR_REGEX = Regex("""^-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?$""")
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("warm_paper_journal_prefs", Context.MODE_PRIVATE)
@@ -98,11 +106,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     var homeInspirationText by mutableStateOf("")
         private set
+    var homeInspirationMood by mutableStateOf("宁静专注")
+        private set
     var homeInspirationPhotoUrl by mutableStateOf<String?>(null)
         private set
     var homeInspirationLocation by mutableStateOf<String?>(null)
         private set
     var homeInspirationSaved by mutableStateOf(false)
+        private set
+
+    var todayWeatherLabel by mutableStateOf(
+        solarTermForDate(java.time.LocalDate.now()).weatherLabel
+    )
         private set
 
     var isSendingAi by mutableStateOf(false)
@@ -126,6 +141,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var customTodoCategories by mutableStateOf<List<CustomTodoCategory>>(emptyList())
         private set
 
+    var customMoodOptions by mutableStateOf(DEFAULT_MOOD_OPTIONS)
+        private set
+
+    var recentMoodLabels by mutableStateOf(DEFAULT_MOOD_OPTIONS.map { it.label })
+        private set
+
+    var recentLocations by mutableStateOf<List<String>>(emptyList())
+        private set
+
     var todoToDelete by mutableStateOf<TodoItem?>(null)
         private set
 
@@ -144,8 +168,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var isTodayExistsDialogOpen by mutableStateOf(false)
         private set
 
-    var isInspirationTodayExistsDialogOpen by mutableStateOf(false)
+    var pendingDaySaveConfirm by mutableStateOf(false)
         private set
+
+    var pendingInspirationTransfer by mutableStateOf(false)
+        private set
+
+    private data class PendingDaySave(
+        val title: String,
+        val content: String,
+        val moodLabel: String,
+        val moodEmoji: String,
+        val photoUrl: String?,
+        val location: String?,
+        val finish: Boolean
+    ) {
+        val hasUserDraft: Boolean
+            get() = title.isNotBlank() || content.isNotBlank() || photoUrl != null
+    }
+
+    private var pendingDaySave: PendingDaySave? = null
+    private var hasConfirmedEditTodayJournal by mutableStateOf(false)
 
     fun todayJournalEntry(): JournalEntry? = journals.firstOrNull { isTodayJournal(it) }
 
@@ -163,9 +206,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var persistSequence = 0L
     private var latestWrittenSequence = 0L
     private var latestInspirationPhotoRequestId = 0L
+    private var latestDraftPhotoRequestId = 0L
 
     init {
         loadFromPrefs()
+        viewModelScope.launch {
+            val cachedCoords = DeviceLocationHelper.peekCachedCoordinates(getApplication())
+            if (cachedCoords != null) {
+                refreshWeatherForCoordinates(cachedCoords.first, cachedCoords.second)
+            }
+        }
         viewModelScope.launch {
             if (useMockData) {
                 loadChatSessionsFromRoom()
@@ -191,6 +241,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 journals = it
                 if (selectedJournalId.isBlank() || journals.none { j -> j.id == selectedJournalId }) {
                     selectedJournalId = journals.firstOrNull()?.id.orEmpty()
+                }
+                if (it.any { j -> isTodayJournal(j) } &&
+                    !hasConfirmedEditTodayJournal &&
+                    draftTitle.isBlank() &&
+                    draftContent.isBlank() &&
+                    draftPhotoUrl == null
+                ) {
+                    isDayEditing = false
                 }
                 profile = profile.copy(streakDays = computeJournalStreakDays(it))
                 persist()
@@ -220,6 +278,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun changeJournalView(view: JournalViewMode) {
         journalView = view
+        if (view == JournalViewMode.DAY &&
+            todayJournalEntry() != null &&
+            !hasConfirmedEditTodayJournal &&
+            draftTitle.isBlank() &&
+            draftContent.isBlank() &&
+            draftPhotoUrl == null
+        ) {
+            isDayEditing = false
+        }
     }
 
     fun openJournalDetail(entryId: String, startEditing: Boolean = false) {
@@ -229,10 +296,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleJournalFab() {
-        val hasToday = journals.any { isTodayJournal(it) }
-        if (hasToday) {
+        val todayEntry = todayJournalEntry()
+        if (todayEntry != null) {
+            pendingDaySave = null
+            pendingDaySaveConfirm = false
+            pendingInspirationTransfer = false
             isTodayExistsDialogOpen = true
         } else {
+            hasConfirmedEditTodayJournal = false
             isDayEditing = true
             journalView = JournalViewMode.DAY
             activeTab = TabId.JOURNAL
@@ -240,23 +311,167 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestToggleDayEditing(nextEditing: Boolean) {
+        if (!nextEditing) {
+            isDayEditing = false
+            showToast("已切换至预览模式")
+            return
+        }
+        val todayEntry = todayJournalEntry()
+        if (todayEntry != null && !hasConfirmedEditTodayJournal) {
+            pendingDaySave = null
+            pendingDaySaveConfirm = false
+            pendingInspirationTransfer = false
+            isTodayExistsDialogOpen = true
+            return
+        }
+        if (todayEntry != null && draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrl == null) {
+            loadTodayEntryIntoDraft(todayEntry)
+        }
+        isDayEditing = true
+        showToast("已切换至编辑状态")
+    }
+
     fun dismissTodayExistsDialog() {
         isTodayExistsDialogOpen = false
+        pendingDaySave = null
+        pendingDaySaveConfirm = false
+        pendingInspirationTransfer = false
+    }
+
+    fun deleteOriginalTodayJournal() {
+        val pending = pendingDaySave
+        val transferInspiration = pendingInspirationTransfer
+        isTodayExistsDialogOpen = false
+        pendingDaySave = null
+        pendingDaySaveConfirm = false
+        pendingInspirationTransfer = false
+        hasConfirmedEditTodayJournal = false
+
+        val todayEntry = todayJournalEntry()
+        if (todayEntry == null) {
+            if (transferInspiration) {
+                executeInspirationTransferToJournal(todayEntry = null)
+            } else {
+                isDayEditing = true
+                journalView = JournalViewMode.DAY
+                activeTab = TabId.JOURNAL
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            journalRepository.delete(currentUserId, todayEntry.id)
+                .onSuccess {
+                    journals = journals.filterNot { it.id == todayEntry.id }
+                    if (!useMockData) {
+                        profile = profile.copy(streakDays = computeJournalStreakDays(journals))
+                    }
+                    trashItems = listOf(
+                        TrashItem(
+                            id = "trash-journal-${System.currentTimeMillis()}",
+                            type = TrashType.JOURNAL,
+                            title = todayEntry.title,
+                            daysLeft = 30,
+                            originalJournal = todayEntry
+                        )
+                    ) + trashItems
+                    persist()
+
+                    if (transferInspiration) {
+                        resetDayDraft()
+                        executeInspirationTransferToJournal(todayEntry = null)
+                        showToast("已删除原日记《${todayEntry.title}》，开始新建今日日记 ✨")
+                    } else if (pending != null && pending.hasUserDraft) {
+                        upsertTodayEntry(
+                            title = pending.title,
+                            content = pending.content,
+                            moodLabel = pending.moodLabel,
+                            moodEmoji = pending.moodEmoji,
+                            photoUrl = pending.photoUrl,
+                            location = pending.location,
+                            finish = pending.finish
+                        )
+                    } else {
+                        resetDayDraft()
+                        isDayEditing = true
+                        journalView = JournalViewMode.DAY
+                        activeTab = TabId.JOURNAL
+                        showToast("已删除原日记《${todayEntry.title}》，可新建今日日记 ✍️")
+                    }
+                }
+                .onFailure { showToast("删除原日记失败：${it.message}") }
+        }
     }
 
     fun confirmEnterDayEditor() {
+        val pending = pendingDaySave
+        val transferInspiration = pendingInspirationTransfer
         isTodayExistsDialogOpen = false
-        val todayEntry = journals.firstOrNull { isTodayJournal(it) }
-        if (todayEntry != null && draftTitle.isBlank() && draftContent.isBlank()) {
-            draftTitle = todayEntry.title
-            draftContent = todayEntry.content
-            draftMood = todayEntry.moodTag.removePrefix("心情 · ").ifBlank { draftMood }
-            draftPhotoUrl = todayEntry.photoUrl
-            draftLocation = todayEntry.location.ifBlank { null }
+        pendingDaySave = null
+        pendingDaySaveConfirm = false
+        pendingInspirationTransfer = false
+        hasConfirmedEditTodayJournal = true
+
+        val todayEntry = todayJournalEntry()
+        if (transferInspiration) {
+            executeInspirationTransferToJournal(todayEntry = todayEntry)
+            return
+        }
+
+        if (pending != null) {
+            if (pending.hasUserDraft || todayEntry == null) {
+                upsertTodayEntry(
+                    title = pending.title,
+                    content = pending.content,
+                    moodLabel = pending.moodLabel,
+                    moodEmoji = pending.moodEmoji,
+                    photoUrl = pending.photoUrl,
+                    location = pending.location,
+                    finish = pending.finish
+                )
+                return
+            }
+            loadTodayEntryIntoDraft(todayEntry)
+            isDayEditing = true
+            journalView = JournalViewMode.DAY
+            activeTab = TabId.JOURNAL
+            showToast("已载入今日原日记，可开始编辑 ✍️")
+            return
+        }
+
+        if (todayEntry != null && ((draftTitle.isBlank() && draftContent.isBlank() && draftPhotoUrl == null) || !isDayEditing)) {
+            loadTodayEntryIntoDraft(todayEntry)
         }
         isDayEditing = true
         journalView = JournalViewMode.DAY
         activeTab = TabId.JOURNAL
+        showToast("已进入今日日记编辑 ✍️")
+    }
+
+    private fun loadTodayEntryIntoDraft(todayEntry: JournalEntry) {
+        draftTitle = todayEntry.title
+        draftContent = todayEntry.content
+        val entryMood = todayEntry.moodTag.removePrefix("心情 · ").trim()
+        if (entryMood.isNotBlank()) {
+            if (customMoodOptions.none { it.label == entryMood }) {
+                customMoodOptions = customMoodOptions + MoodOption(
+                    emoji = todayEntry.mood.ifBlank { "😊" },
+                    label = entryMood
+                )
+                persist()
+            }
+            draftMood = entryMood
+        }
+        draftPhotoUrl = todayEntry.photoUrl
+        draftLocation = todayEntry.location.ifBlank { null }
+    }
+
+    private fun resetDayDraft() {
+        draftTitle = ""
+        draftContent = ""
+        draftPhotoUrl = null
+        draftLocation = null
     }
 
     fun openNewTodoSheet(category: TodoCategory? = null, customCategoryId: String? = null) {
@@ -561,6 +776,135 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun recentMoodOptions(limit: Int = 3): List<MoodOption> {
+        val byLabel = customMoodOptions.associateBy { it.label }
+        val ordered = recentMoodLabels.mapNotNull { byLabel[it] } +
+                customMoodOptions.filter { opt -> recentMoodLabels.none { it == opt.label } }
+        return ordered.distinctBy { it.label }.take(limit)
+    }
+
+    private fun touchRecentMood(moodLabel: String) {
+        val trimmed = moodLabel.trim()
+        if (trimmed.isEmpty()) return
+        recentMoodLabels = (listOf(trimmed) + recentMoodLabels.filterNot { it == trimmed }).distinct()
+    }
+
+    fun addCustomMoodOption(emoji: String, label: String, selectForHome: Boolean = false) {
+        val trimmedLabel = label.trim().take(24)
+        if (trimmedLabel.isEmpty()) return
+        val trimmedEmoji = emoji.trim().ifEmpty { "😊" }.take(8)
+        customMoodOptions = if (customMoodOptions.any { it.label == trimmedLabel }) {
+            customMoodOptions.map {
+                if (it.label == trimmedLabel) MoodOption(trimmedEmoji, trimmedLabel) else it
+            }
+        } else {
+            customMoodOptions + MoodOption(trimmedEmoji, trimmedLabel)
+        }
+        touchRecentMood(trimmedLabel)
+        if (selectForHome) {
+            homeInspirationMood = trimmedLabel
+            if (homeInspirationSaved) {
+                homeInspirationSaved = false
+            }
+        } else {
+            draftMood = trimmedLabel
+        }
+        persist()
+        showToast("已保存心情标签：$trimmedEmoji $trimmedLabel")
+    }
+
+    fun editMoodOption(
+        oldLabel: String,
+        newEmoji: String,
+        newLabel: String,
+        selectForHome: Boolean
+    ) {
+        val trimmedLabel = newLabel.trim().take(24)
+        if (trimmedLabel.isEmpty()) return
+        val trimmedEmoji = newEmoji.trim().ifEmpty { "😊" }.take(8)
+        val previousEmoji = customMoodOptions.firstOrNull { it.label == oldLabel }?.emoji
+        val unchanged = previousEmoji == trimmedEmoji && oldLabel == trimmedLabel
+
+        val updatedList = mutableListOf<MoodOption>()
+        var replaced = false
+        for (option in customMoodOptions) {
+            when {
+                option.label == oldLabel -> {
+                    if (!replaced && updatedList.none { it.label == trimmedLabel }) {
+                        updatedList.add(MoodOption(trimmedEmoji, trimmedLabel))
+                        replaced = true
+                    }
+                }
+                option.label == trimmedLabel -> {
+                    updatedList.add(MoodOption(trimmedEmoji, trimmedLabel))
+                    replaced = true
+                }
+                else -> updatedList.add(option)
+            }
+        }
+        if (!replaced) {
+            updatedList.add(MoodOption(trimmedEmoji, trimmedLabel))
+        }
+        customMoodOptions = updatedList
+
+        recentMoodLabels = (
+                listOf(trimmedLabel) +
+                        recentMoodLabels.map { if (it == oldLabel) trimmedLabel else it }.filterNot { it == trimmedLabel }
+                ).distinct()
+
+        if (selectForHome || homeInspirationMood == oldLabel || homeInspirationText.isBlank()) {
+            homeInspirationMood = trimmedLabel
+            if (homeInspirationSaved && selectForHome) {
+                homeInspirationSaved = false
+            }
+        }
+        if (!selectForHome || draftMood == oldLabel || (draftTitle.isBlank() && draftContent.isBlank())) {
+            draftMood = trimmedLabel
+        }
+        persist()
+        if (!unchanged) {
+            showToast("已更新心情标签：$trimmedEmoji $trimmedLabel")
+        }
+    }
+
+    fun updateHomeInspirationMood(moodLabel: String) {
+        homeInspirationMood = moodLabel
+        touchRecentMood(moodLabel)
+        if (draftTitle.isBlank() && draftContent.isBlank()) {
+            draftMood = moodLabel
+        }
+        if (homeInspirationSaved) {
+            homeInspirationSaved = false
+        }
+        persist()
+    }
+
+    fun updateDraftMood(moodLabel: String) {
+        draftMood = moodLabel
+        touchRecentMood(moodLabel)
+        if (homeInspirationText.isBlank()) {
+            homeInspirationMood = moodLabel
+        }
+        persist(delayMs = 260L)
+    }
+
+    fun refreshWeatherForCoordinates(latitude: Double, longitude: Double) {
+        viewModelScope.launch {
+            val live = DeviceLocationHelper.fetchLiveWeatherLabel(latitude, longitude)
+            if (!live.isNullOrBlank() && live != todayWeatherLabel) {
+                todayWeatherLabel = live
+                persist()
+            }
+        }
+    }
+
+    fun addRecentLocation(location: String) {
+        val trimmed = location.trim()
+        if (trimmed.isEmpty() || COORDINATE_PAIR_REGEX.matches(trimmed)) return
+        recentLocations = (listOf(trimmed) + recentLocations.filterNot { it == trimmed }).take(12)
+        persist()
+    }
+
     fun updateHomeInspirationLocation(location: String?) {
         homeInspirationLocation = location
         if (homeInspirationSaved) {
@@ -585,19 +929,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun transferInspirationToJournal() {
         val todayEntry = journals.firstOrNull { isTodayJournal(it) }
         if (todayEntry != null) {
-            isInspirationTodayExistsDialogOpen = true
+            pendingDaySave = null
+            pendingDaySaveConfirm = false
+            pendingInspirationTransfer = true
+            isTodayExistsDialogOpen = true
             return
         }
         executeInspirationTransferToJournal(todayEntry = null)
-    }
-
-    fun dismissInspirationTodayExistsDialog() {
-        isInspirationTodayExistsDialogOpen = false
-    }
-
-    fun confirmTransferInspirationToJournal() {
-        isInspirationTodayExistsDialogOpen = false
-        executeInspirationTransferToJournal(todayEntry = journals.firstOrNull { isTodayJournal(it) })
     }
 
     private fun executeInspirationTransferToJournal(todayEntry: JournalEntry?) {
@@ -610,7 +948,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (draftTitle.isBlank()) draftTitle = todayEntry.title
             if (draftContent.isBlank()) draftContent = todayEntry.content
             val entryMood = todayEntry.moodTag.removePrefix("心情 · ").trim()
-            if (entryMood.isNotBlank()) draftMood = entryMood
+            if (entryMood.isNotBlank()) {
+                if (customMoodOptions.none { it.label == entryMood }) {
+                    customMoodOptions = customMoodOptions + MoodOption(
+                        emoji = todayEntry.mood.ifBlank { "😊" },
+                        label = entryMood
+                    )
+                    persist()
+                }
+                draftMood = entryMood
+            }
             if (draftPhotoUrl == null) draftPhotoUrl = todayEntry.photoUrl
             if (draftLocation.isNullOrBlank() && todayEntry.location.isNotBlank()) {
                 draftLocation = todayEntry.location
@@ -624,6 +971,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "${draftContent.trimEnd()}\n$trimmedContent"
             }
         }
+        if (homeInspirationMood.isNotBlank()) {
+            draftMood = homeInspirationMood
+        }
         if (homeInspirationPhotoUrl != null) {
             draftPhotoUrl = homeInspirationPhotoUrl
         }
@@ -631,6 +981,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             draftLocation = homeInspirationLocation
         }
 
+        hasConfirmedEditTodayJournal = todayEntry != null
         isDayEditing = true
         journalView = JournalViewMode.DAY
         activeTab = TabId.JOURNAL
@@ -661,6 +1012,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         photoUrl: String?,
         location: String?
     ) {
+        if (todayJournalEntry() != null && !hasConfirmedEditTodayJournal) {
+            pendingDaySave = PendingDaySave(title, content, moodLabel, moodEmoji, photoUrl, location, finish = false)
+            pendingDaySaveConfirm = true
+            pendingInspirationTransfer = false
+            isTodayExistsDialogOpen = true
+            return
+        }
         upsertTodayEntry(title, content, moodLabel, moodEmoji, photoUrl, location, finish = false)
     }
 
@@ -672,6 +1030,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         photoUrl: String?,
         location: String?
     ) {
+        if (todayJournalEntry() != null && !hasConfirmedEditTodayJournal) {
+            pendingDaySave = PendingDaySave(title, content, moodLabel, moodEmoji, photoUrl, location, finish = true)
+            pendingDaySaveConfirm = true
+            pendingInspirationTransfer = false
+            isTodayExistsDialogOpen = true
+            return
+        }
         upsertTodayEntry(title, content, moodLabel, moodEmoji, photoUrl, location, finish = true)
     }
 
@@ -723,7 +1088,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     time = hhmm,
                     mood = moodEmoji,
                     moodTag = "心情 · $moodLabel",
-                    weatherTag = solarTerm.weatherLabel,
+                    weatherTag = todayWeatherLabel.ifBlank { solarTerm.weatherLabel },
                     tags = listOf("今日日记", moodLabel),
                     content = finalContent,
                     location = location ?: "书房 · 静心斋",
@@ -749,11 +1114,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     profile = profile.copy(streakDays = computeJournalStreakDays(journals))
                 }
                 persist()
+                hasConfirmedEditTodayJournal = false
+                resetDayDraft()
+                isDayEditing = false
                 if (finish) {
-                    draftTitle = ""
-                    draftContent = ""
-                    draftPhotoUrl = null
-                    draftLocation = null
                     journalView = JournalViewMode.WEEK
                     showToast("今日日记已保存！✨")
                 } else {
@@ -802,6 +1166,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     journals = journals.filterNot { it.id == entry.id }
                     if (!useMockData) {
                         profile = profile.copy(streakDays = computeJournalStreakDays(journals))
+                    }
+                    if (isTodayJournal(entry) && journals.none { isTodayJournal(it) }) {
+                        hasConfirmedEditTodayJournal = false
+                        resetDayDraft()
+                        isDayEditing = true
                     }
                     trashItems = listOf(
                         TrashItem(
@@ -1184,17 +1553,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return imageStore.persistLocal(photoUrl) ?: photoUrl
     }
 
-    /** 选图后立即复制到私有目录，draftPhotoUrl 只保存本地文件路径，避免临时 URI 失效。 */
+    /** 选图后立即展示，再后台复制到私有目录 filesDir/journal_images/，避免临时 URI 失效与 UI 卡顿。 */
     fun updateDraftPhoto(photoUrl: String?) {
+        val requestId = ++latestDraftPhotoRequestId
         if (photoUrl == null) {
             draftPhotoUrl = null
             persist()
             return
         }
+        draftPhotoUrl = photoUrl
+        persist()
         viewModelScope.launch {
-            val local = imageStore.persistLocal(photoUrl) ?: photoUrl
-            draftPhotoUrl = local
-            persist()
+            val local = imageStore.persistLocal(photoUrl)
+            if (requestId == latestDraftPhotoRequestId &&
+                local != null &&
+                local != draftPhotoUrl
+            ) {
+                draftPhotoUrl = local
+                persist()
+            }
         }
     }
 
@@ -1295,6 +1672,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun openJournalCardTarget(card: ChatCardJournal, entry: JournalEntry) {
         if (isTodayJournal(entry)) {
+            hasConfirmedEditTodayJournal = true
             if (entry.id in aiCreatedJournalIds) {
                 importJournalDraftToDayView(
                     title = entry.title.ifBlank { card.title },
@@ -1302,8 +1680,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     toast = "已将今日日记导入编辑器 ✨"
                 )
             } else {
-                draftTitle = entry.title
-                draftContent = entry.content
+                loadTodayEntryIntoDraft(entry)
                 isDayEditing = true
                 journalView = JournalViewMode.DAY
                 activeTab = TabId.JOURNAL
@@ -1538,13 +1915,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshotProfile = profile
         val snapshotTodos = todos
         val snapshotCategories = customTodoCategories
+        val snapshotMoodOptions = customMoodOptions
+        val snapshotRecentMoods = recentMoodLabels
+        val snapshotRecentLocations = recentLocations
         val snapshotJournals = journals
         val snapshotTrash = trashItems
         val snapshotInspDate = java.time.LocalDate.now().toString()
         val snapshotInspText = homeInspirationText
+        val snapshotInspMood = homeInspirationMood
         val snapshotInspPhoto = homeInspirationPhotoUrl
         val snapshotInspLoc = homeInspirationLocation
         val snapshotInspSaved = homeInspirationSaved
+        val snapshotTodayWeather = todayWeatherLabel
         val snapshotUseMock = useMockData
 
         viewModelScope.launch {
@@ -1574,6 +1956,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     })
                                 }
                             })
+                            put("customMoodOptions", JSONArray().apply {
+                                snapshotMoodOptions.forEach { mood ->
+                                    put(JSONObject().apply {
+                                        put("emoji", mood.emoji)
+                                        put("label", mood.label)
+                                    })
+                                }
+                            })
+                            put("recentMoodLabels", JSONArray().apply {
+                                snapshotRecentMoods.forEach { put(it) }
+                            })
+                            put("recentLocations", JSONArray().apply {
+                                snapshotRecentLocations.forEach { put(it) }
+                            })
                             put("journals", JSONArray().apply {
                                 snapshotJournals.forEach { put(journalToJson(it)) }
                             })
@@ -1592,9 +1988,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             put("homeInspiration", JSONObject().apply {
                                 put("date", snapshotInspDate)
                                 put("text", snapshotInspText)
+                                put("mood", snapshotInspMood)
                                 put("photoUrl", snapshotInspPhoto ?: "")
                                 put("location", snapshotInspLoc ?: "")
                                 put("saved", snapshotInspSaved)
+                                put("weatherLabel", snapshotTodayWeather)
                             })
                         }
                         prefs.edit().putString("state_v1", root.toString()).commit()
@@ -1642,6 +2040,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 customTodoCategories = list
             }
+            root.optJSONArray("customMoodOptions")?.let { arr ->
+                val list = mutableListOf<MoodOption>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val label = o.optString("label").trim()
+                    val emoji = o.optString("emoji").trim().ifEmpty { "😊" }
+                    if (label.isNotEmpty() && list.none { it.label == label }) {
+                        list.add(MoodOption(emoji = emoji, label = label))
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    customMoodOptions = list
+                }
+            }
+            root.optJSONArray("recentMoodLabels")?.let { arr ->
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val lbl = arr.optString(i).trim()
+                    if (lbl.isNotEmpty() && lbl !in list) {
+                        list.add(lbl)
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    recentMoodLabels = list
+                }
+            } ?: run {
+                recentMoodLabels = customMoodOptions.map { it.label }
+            }
+            root.optJSONArray("recentLocations")?.let { arr ->
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val loc = arr.optString(i).trim()
+                    if (loc.isNotEmpty() && !COORDINATE_PAIR_REGEX.matches(loc) && loc !in list) {
+                        list.add(loc)
+                    }
+                }
+                recentLocations = list.take(12)
+            }
             if (allowCachedContent && root.has("journals")) {
                 root.optJSONArray("journals")?.let { arr ->
                     val list = mutableListOf<JournalEntry>()
@@ -1651,6 +2087,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     journals = list
                     if (selectedJournalId.isBlank() || list.none { it.id == selectedJournalId }) {
                         selectedJournalId = list.firstOrNull()?.id.orEmpty()
+                    }
+                    if (list.any { isTodayJournal(it) } &&
+                        draftTitle.isBlank() &&
+                        draftContent.isBlank() &&
+                        draftPhotoUrl == null
+                    ) {
+                        isDayEditing = false
                     }
                     if (!useMockData) {
                         profile = profile.copy(streakDays = computeJournalStreakDays(list))
@@ -1678,10 +2121,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             root.optJSONObject("homeInspiration")?.let { insp ->
+                val savedDate = insp.optString("date", "")
+                val todayIso = java.time.LocalDate.now().toString()
                 homeInspirationText = insp.optString("text", "")
+                homeInspirationMood = insp.optString("mood").ifBlank { "宁静专注" }
                 homeInspirationPhotoUrl = insp.optString("photoUrl").ifBlank { null }
                 homeInspirationLocation = insp.optString("location").ifBlank { null }
                 homeInspirationSaved = insp.optBoolean("saved", false)
+                if (savedDate == todayIso) {
+                    insp.optString("weatherLabel").takeIf { it.isNotBlank() }?.let {
+                        todayWeatherLabel = it
+                    }
+                }
             }
         }
     }

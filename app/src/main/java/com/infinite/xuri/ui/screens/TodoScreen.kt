@@ -252,18 +252,19 @@ fun TodoScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF333333)
                                 )
-                                IconButton(
-                                    onClick = { homeDeleteMode = !homeDeleteMode },
+                                Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
                                         .background(if (homeDeleteMode) Color(0xFFE53E3E) else Color.Transparent)
+                                        .clickable { homeDeleteMode = !homeDeleteMode },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
                                         contentDescription = "删除管理",
                                         tint = if (homeDeleteMode) Color.White else Color(0xFF888888),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -709,15 +710,19 @@ private fun TodoGroupSection(
                             }
 
                             if (deleteMode) {
-                                IconButton(
-                                    onClick = { onDelete(task) },
-                                    modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(WarmColors.ErrorContainer)
+                                        .clickable { onDelete(task) },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
                                         contentDescription = "删除",
                                         tint = WarmColors.ErrorRed,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             } else if (!task.completed) {
@@ -966,30 +971,38 @@ private fun CategoryCard(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconButton(
-                        onClick = onToggleDeleteMode,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .background(if (deleteMode) Color(0xFFE53E3E) else Color.Transparent)
+                            .clickable(onClick = onToggleDeleteMode),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Delete,
                             contentDescription = "删除管理",
                             tint = if (deleteMode) Color.White else Color(0xFF888888),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
-                    IconButton(
-                        onClick = onAddCategoryTodo,
-                        modifier = Modifier.size(32.dp).clip(CircleShape).background(badgeBg)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .clickable(onClick = onAddCategoryTodo),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = "添加${label}待办",
                             tint = badgeText,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -1088,15 +1101,19 @@ private fun CategoryCard(
                                 }
                             }
                             if (deleteMode) {
-                                IconButton(
-                                    onClick = { onDeleteTodo(task) },
-                                    modifier = Modifier.size(28.dp).clip(CircleShape).background(WarmColors.ErrorContainer)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(WarmColors.ErrorContainer)
+                                        .clickable { onDeleteTodo(task) },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
                                         contentDescription = "删除",
                                         tint = WarmColors.ErrorRed,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }

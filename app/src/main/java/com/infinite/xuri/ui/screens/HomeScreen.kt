@@ -12,11 +12,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -27,7 +30,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,6 +51,7 @@ import coil.compose.AsyncImage
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import com.infinite.xuri.data.location.DeviceLocationHelper
+import com.infinite.xuri.model.MoodOption
 import com.infinite.xuri.model.TodoCategory
 import com.infinite.xuri.model.TodoGroup
 import com.infinite.xuri.model.TodoItem
@@ -50,23 +59,34 @@ import com.infinite.xuri.model.TodoPriority
 import com.infinite.xuri.model.UserProfile
 import com.infinite.xuri.model.formatChineseFullDate
 import com.infinite.xuri.model.solarTermForDate
+import com.infinite.xuri.model.splitWeatherIconAndText
 import com.infinite.xuri.ui.theme.WarmColors
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     profile: UserProfile,
     todos: List<TodoItem>,
     inspirationText: String,
+    inspirationMood: String,
+    todayWeatherLabel: String,
     inspirationPhotoUrl: String?,
     inspirationLocation: String?,
     isInspirationSaved: Boolean,
+    moodOptions: List<MoodOption>,
+    recentLocations: List<String> = emptyList(),
     onToggleTodo: (String) -> Unit,
     onNavigateToPlan: () -> Unit,
     onUpdateInspirationText: (String) -> Unit,
+    onUpdateInspirationMood: (String) -> Unit,
     onUpdateInspirationPhoto: (String?) -> Unit,
     onUpdateInspirationLocation: (String?) -> Unit,
+    onAddCustomMood: (emoji: String, label: String) -> Unit,
+    onEditMood: (oldLabel: String, newEmoji: String, newLabel: String) -> Unit,
+    onRecordLocation: (String) -> Unit = {},
+    onCoordinatesResolved: (Double, Double) -> Unit = { _, _ -> },
     onSaveInspirationDraft: () -> Unit,
     onTransferToJournal: () -> Unit,
     onShowToast: (String) -> Unit,
@@ -74,6 +94,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     var isLaunchingPhotoPicker by remember { mutableStateOf(false) }
+    var showCustomMoodDialog by remember { mutableStateOf(false) }
+    var editingMoodTarget by remember { mutableStateOf<MoodOption?>(null) }
     val lastPhotoMemoryKeyRef = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -87,7 +109,10 @@ fun HomeScreen(
     }
 
     val (isLocating, requestRealLocation) = rememberDeviceLocationRequester(
+        recentLocations = recentLocations,
         onLocationResolved = onUpdateInspirationLocation,
+        onRecordRecentLocation = onRecordLocation,
+        onCoordinatesResolved = onCoordinatesResolved,
         onShowToast = onShowToast
     )
 
@@ -450,6 +475,14 @@ fun HomeScreen(
                         }
                     }
 
+                    MoodSelectorSection(
+                        moodOptions = moodOptions.take(3),
+                        selectedMood = inspirationMood,
+                        onMoodClick = { editingMoodTarget = it },
+                        onOpenCustomDialog = { showCustomMoodDialog = true },
+                        singleRowRecentMode = true
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = WarmColors.CanvasCream.copy(alpha = 0.72f),
@@ -484,95 +517,85 @@ fun HomeScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize(animationSpec = tween(180))
-                    ) {
-                        if (inspirationPhotoUrl != null || inspirationLocation != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (inspirationPhotoUrl != null) {
-                                    val photoRequest = remember(inspirationPhotoUrl) {
-                                        ImageRequest.Builder(context)
-                                            .data(inspirationPhotoUrl)
-                                            .size(256)
-                                            .apply {
-                                                lastPhotoMemoryKeyRef[0]?.let { placeholderMemoryCacheKey(it) }
-                                            }
-                                            .build()
+                    if (inspirationPhotoUrl != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(animationSpec = tween(180))
+                        ) {
+                            val photoRequest = remember(inspirationPhotoUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(inspirationPhotoUrl)
+                                    .size(256)
+                                    .apply {
+                                        lastPhotoMemoryKeyRef[0]?.let { placeholderMemoryCacheKey(it) }
                                     }
-                                    Box(modifier = Modifier.size(68.dp)) {
-                                        AsyncImage(
-                                            model = photoRequest,
-                                            contentDescription = "灵感配图",
-                                            contentScale = ContentScale.Crop,
-                                            onSuccess = { result ->
-                                                lastPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .border(
-                                                    1.dp,
-                                                    WarmColors.CoffeePrimary.copy(alpha = 0.15f),
-                                                    RoundedCornerShape(12.dp)
-                                                )
+                                    .build()
+                            }
+                            Box(modifier = Modifier.size(68.dp)) {
+                                AsyncImage(
+                                    model = photoRequest,
+                                    contentDescription = "灵感配图",
+                                    contentScale = ContentScale.Crop,
+                                    onSuccess = { result ->
+                                        lastPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            1.dp,
+                                            WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                            RoundedCornerShape(12.dp)
                                         )
-                                        Surface(
-                                            onClick = {
-                                                lastPhotoMemoryKeyRef[0] = null
-                                                onUpdateInspirationPhoto(null)
-                                            },
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.58f),
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(4.dp)
-                                                .size(20.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = "移除图片",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (inspirationLocation != null) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = WarmColors.SurfaceContainerLow
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.LocationOn,
-                                                contentDescription = null,
-                                                tint = WarmColors.CoffeePrimary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = inspirationLocation,
-                                                fontSize = 11.sp,
-                                                color = WarmColors.CoffeePrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                )
+                                Surface(
+                                    onClick = {
+                                        lastPhotoMemoryKeyRef[0] = null
+                                        onUpdateInspirationPhoto(null)
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.58f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(20.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "移除图片",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "天气：",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = WarmColors.TextSecondary
+                            )
+                            TodayWeatherPill(
+                                weatherLabel = todayWeatherLabel,
+                                showTodayBadge = false
+                            )
+                        }
+                        if (inspirationLocation != null) {
+                            LocationTagPill(location = inspirationLocation)
                         }
                     }
 
@@ -704,6 +727,26 @@ fun HomeScreen(
         }
 
         item { Spacer(modifier = Modifier.height(64.dp)) }
+    }
+
+    if (showCustomMoodDialog || editingMoodTarget != null) {
+        val target = editingMoodTarget
+        CustomMoodDialog(
+            initialMood = target,
+            onDismiss = {
+                showCustomMoodDialog = false
+                editingMoodTarget = null
+            },
+            onConfirm = { emoji, label ->
+                showCustomMoodDialog = false
+                editingMoodTarget = null
+                if (target != null) {
+                    onEditMood(target.label, emoji, label)
+                } else {
+                    onAddCustomMood(emoji, label)
+                }
+            }
+        )
     }
 }
 
@@ -853,7 +896,10 @@ private fun HomeTodoRow(task: TodoItem, onToggle: () -> Unit) {
 
 @Composable
 internal fun rememberDeviceLocationRequester(
+    recentLocations: List<String>,
     onLocationResolved: (String) -> Unit,
+    onRecordRecentLocation: (String) -> Unit,
+    onCoordinatesResolved: (Double, Double) -> Unit = { _, _ -> },
     onShowToast: (String) -> Unit
 ): Pair<Boolean, () -> Unit> {
     val context = LocalContext.current
@@ -861,18 +907,35 @@ internal fun rememberDeviceLocationRequester(
     var isLocating by remember { mutableStateOf(false) }
     var showRationaleDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var manualEditCoords by remember { mutableStateOf<String?>(null) }
+    var recentPickerOutcome by remember {
+        mutableStateOf<DeviceLocationHelper.LocationLookupOutcome.CoordinatesFailed?>(null)
+    }
 
     val startLocate: () -> Unit = {
         if (!isLocating) {
             isLocating = true
             scope.launch {
-                val result = DeviceLocationHelper.fetchCurrentAddress(context)
+                val outcome = DeviceLocationHelper.fetchLocationOutcome(context)
                 isLocating = false
-                result.onSuccess { address ->
-                    onLocationResolved(address)
-                    onShowToast("已获取当前位置：$address 📍")
-                }.onFailure { err ->
-                    onShowToast(err.message ?: "获取当前位置失败，请稍后重试")
+                when (outcome) {
+                    is DeviceLocationHelper.LocationLookupOutcome.ResolvedAddress -> {
+                        onLocationResolved(outcome.address)
+                        onRecordRecentLocation(outcome.address)
+                        onCoordinatesResolved(outcome.latitude, outcome.longitude)
+                        onShowToast("已获取当前位置：${outcome.address} 📍")
+                    }
+
+                    is DeviceLocationHelper.LocationLookupOutcome.CoordinatesOnly -> {
+                        // 先回退显示经纬度，再弹窗允许手动编辑地址文本
+                        onLocationResolved(outcome.coordinatesText)
+                        onCoordinatesResolved(outcome.latitude, outcome.longitude)
+                        manualEditCoords = outcome.coordinatesText
+                    }
+
+                    is DeviceLocationHelper.LocationLookupOutcome.CoordinatesFailed -> {
+                        recentPickerOutcome = outcome
+                    }
                 }
             }
         }
@@ -943,5 +1006,522 @@ internal fun rememberDeviceLocationRequester(
         )
     }
 
+    manualEditCoords?.let { coords ->
+        var addressInput by remember(coords) { mutableStateOf(coords) }
+        AlertDialog(
+            onDismissRequest = { manualEditCoords = null },
+            containerColor = WarmColors.SurfaceWhite,
+            title = {
+                Text("手动编辑位置", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "已获取经纬度（$coords），但暂时无法解析为详细地址，已先回退显示坐标，您可以手动编辑位置名称：",
+                        fontSize = 12.5.sp,
+                        color = WarmColors.TextSecondary,
+                        lineHeight = 18.sp
+                    )
+                    OutlinedTextField(
+                        value = addressInput,
+                        onValueChange = { addressInput = it },
+                        label = { Text("位置文本") },
+                        placeholder = { Text("例如：上海 · 静安区咖啡馆") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (recentLocations.isNotEmpty()) {
+                        Text(
+                            text = "快速选用最近地址",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WarmColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            recentLocations.forEach { recent ->
+                                Surface(
+                                    onClick = { addressInput = recent },
+                                    shape = CircleShape,
+                                    color = WarmColors.SurfaceContainerLow,
+                                    border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.14f))
+                                ) {
+                                    Text(
+                                        text = recent,
+                                        fontSize = 11.sp,
+                                        color = WarmColors.CoffeePrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalText = addressInput.trim().ifEmpty { coords }
+                        manualEditCoords = null
+                        onLocationResolved(finalText)
+                        if (finalText != coords) {
+                            onRecordRecentLocation(finalText)
+                        }
+                        onShowToast("已保存位置：$finalText 📍")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { manualEditCoords = null }) {
+                    Text("保留经纬度", color = WarmColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    recentPickerOutcome?.let { failed ->
+        var manualFallbackText by remember(failed) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { recentPickerOutcome = null },
+            containerColor = WarmColors.SurfaceWhite,
+            title = {
+                Text("选择最近使用的地址", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = failed.reason,
+                        fontSize = 12.5.sp,
+                        color = WarmColors.TextSecondary,
+                        lineHeight = 18.sp
+                    )
+                    if (recentLocations.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            recentLocations.forEach { recent ->
+                                Surface(
+                                    onClick = {
+                                        recentPickerOutcome = null
+                                        onLocationResolved(recent)
+                                        onRecordRecentLocation(recent)
+                                        onShowToast("已选择位置：$recent 📍")
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = WarmColors.SurfaceContainerLow,
+                                    border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.12f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.LocationOn,
+                                            contentDescription = null,
+                                            tint = WarmColors.CoffeePrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = recent,
+                                            fontSize = 13.sp,
+                                            color = WarmColors.TextMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.ChevronRight,
+                                            contentDescription = null,
+                                            tint = WarmColors.TextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WarmColors.SurfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "暂无最近使用地址，可直接在下方输入常用地点",
+                                fontSize = 12.sp,
+                                color = WarmColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualFallbackText,
+                            onValueChange = { manualFallbackText = it },
+                            placeholder = { Text("或手动输入地址...", fontSize = 12.5.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = manualFallbackText.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    recentPickerOutcome = null
+                                    onLocationResolved(trimmed)
+                                    onRecordRecentLocation(trimmed)
+                                    onShowToast("已设置位置：$trimmed 📍")
+                                }
+                            },
+                            enabled = manualFallbackText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text("使用", fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (failed.locationServiceDisabled) {
+                    Button(
+                        onClick = {
+                            recentPickerOutcome = null
+                            DeviceLocationHelper.openSystemLocationSettings(context)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+                    ) { Text("去开启定位") }
+                } else {
+                    TextButton(
+                        onClick = {
+                            recentPickerOutcome = null
+                            startLocate()
+                        }
+                    ) { Text("重试定位", color = WarmColors.CoffeePrimary) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { recentPickerOutcome = null }) { Text("取消") }
+            }
+        )
+    }
+
     return isLocating to requestLocation
+}
+
+@Composable
+internal fun TodayWeatherPill(
+    weatherLabel: String,
+    showTodayBadge: Boolean = true
+) {
+    val (weatherIcon, weatherText) = remember(weatherLabel) {
+        splitWeatherIconAndText(weatherLabel)
+    }
+    Surface(
+        shape = CircleShape,
+        color = WarmColors.SurfaceContainerLow,
+        border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (showTodayBadge) 9.dp else 10.dp,
+                vertical = if (showTodayBadge) 4.5.dp else 5.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (showTodayBadge) {
+                Surface(
+                    shape = CircleShape,
+                    color = WarmColors.AmberGold.copy(alpha = 0.24f)
+                ) {
+                    Text(
+                        text = "今天",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WarmColors.CoffeePrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Text(text = weatherIcon, fontSize = 12.5.sp)
+            Text(
+                text = weatherText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = WarmColors.CoffeePrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LocationTagPill(location: String) {
+    Surface(
+        shape = CircleShape,
+        color = WarmColors.SurfaceContainerLow,
+        border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.08f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.LocationOn,
+                contentDescription = null,
+                tint = WarmColors.CoffeePrimary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = location,
+                fontSize = 11.5.sp,
+                color = WarmColors.CoffeePrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MoodSelectorSection(
+    moodOptions: List<MoodOption>,
+    selectedMood: String,
+    onMoodClick: (MoodOption) -> Unit,
+    onOpenCustomDialog: () -> Unit,
+    singleRowRecentMode: Boolean = false
+) {
+    if (singleRowRecentMode) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            moodOptions.forEach { moodItem ->
+                MoodOptionPill(
+                    moodItem = moodItem,
+                    selected = selectedMood == moodItem.label,
+                    compact = true,
+                    onClick = { onMoodClick(moodItem) }
+                )
+            }
+            CustomMoodDashedPill(
+                compact = true,
+                onClick = onOpenCustomDialog
+            )
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "选择今日心情与状态:",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = WarmColors.TextSecondary
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                moodOptions.forEach { moodItem ->
+                    MoodOptionPill(
+                        moodItem = moodItem,
+                        selected = selectedMood == moodItem.label,
+                        compact = false,
+                        onClick = { onMoodClick(moodItem) }
+                    )
+                }
+
+                CustomMoodDashedPill(
+                    compact = false,
+                    onClick = onOpenCustomDialog
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodOptionPill(
+    moodItem: MoodOption,
+    selected: Boolean,
+    compact: Boolean = false,
+    onClick: () -> Unit
+) {
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) WarmColors.CoffeePrimary else WarmColors.SurfaceContainerLow,
+        animationSpec = tween(140),
+        label = "moodPillBg"
+    )
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(pillBg, CircleShape)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) WarmColors.AmberAccent else WarmColors.CoffeePrimary.copy(alpha = 0.1f),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 9.dp else 11.dp,
+                vertical = if (compact) 5.dp else 6.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(text = moodItem.emoji, fontSize = if (compact) 12.sp else 13.sp)
+            Text(
+                text = moodItem.label,
+                fontSize = if (compact) 11.5.sp else 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else WarmColors.CoffeePrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomMoodDashedPill(
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .drawBehind {
+                val strokeWidth = 1.2.dp.toPx()
+                val half = strokeWidth / 2f
+                val stroke = Stroke(
+                    width = strokeWidth,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                )
+                drawRoundRect(
+                    color = WarmColors.CoffeePrimary.copy(alpha = 0.42f),
+                    topLeft = Offset(half, half),
+                    size = Size(
+                        width = (size.width - strokeWidth).coerceAtLeast(0f),
+                        height = (size.height - strokeWidth).coerceAtLeast(0f)
+                    ),
+                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                    style = stroke
+                )
+            }
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 9.dp,
+                vertical = if (compact) 5.dp else 6.dp
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = "自定义心情",
+                tint = WarmColors.CoffeePrimary,
+                modifier = Modifier.size(if (compact) 14.dp else 15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CustomMoodDialog(
+    initialMood: MoodOption? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (emoji: String, label: String) -> Unit
+) {
+    var moodEmoji by remember(initialMood) { mutableStateOf(initialMood?.emoji.orEmpty()) }
+    var moodLabel by remember(initialMood) { mutableStateOf(initialMood?.label.orEmpty()) }
+    val previewEmoji = moodEmoji.trim().ifEmpty { "😊" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WarmColors.SurfaceWhite,
+        title = {
+            Text(
+                text = if (initialMood != null) "编辑心情标签" else "自定义今日心情",
+                fontWeight = FontWeight.Bold,
+                color = WarmColors.CoffeePrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = WarmColors.AmberGold.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, WarmColors.AmberAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(text = previewEmoji, fontSize = 22.sp)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = moodEmoji,
+                        onValueChange = { if (it.length <= 8) moodEmoji = it },
+                        label = { Text("心情图标") },
+                        placeholder = { Text("如：☕ / 🌈") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = moodLabel,
+                    onValueChange = { if (it.length <= 24) moodLabel = it },
+                    label = { Text("心情文字标签") },
+                    placeholder = { Text("如：惬意阅读") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmedLabel = moodLabel.trim()
+                    if (trimmedLabel.isNotEmpty()) {
+                        val finalEmoji = moodEmoji.trim().ifEmpty { "😊" }
+                        onConfirm(finalEmoji, trimmedLabel)
+                    }
+                },
+                enabled = moodLabel.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }

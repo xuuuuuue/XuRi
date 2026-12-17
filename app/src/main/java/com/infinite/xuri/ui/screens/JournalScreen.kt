@@ -4,6 +4,9 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,9 +46,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
+import coil.request.ImageRequest
 import com.infinite.xuri.model.CalendarMoodCell
 import com.infinite.xuri.model.JournalEntry
 import com.infinite.xuri.model.JournalViewMode
+import com.infinite.xuri.model.MoodOption
 import com.infinite.xuri.model.chineseWeekdayShort
 import com.infinite.xuri.model.formatJournalDate
 import com.infinite.xuri.model.formatMmDd
@@ -129,13 +135,6 @@ private fun buildCurrentWeekStrip(today: LocalDate, entries: List<JournalEntry>)
     }
 }
 
-private val INITIAL_MOODS = listOf(
-    "🌿" to "宁静专注",
-    "☕" to "醇香晨咖",
-    "🌤️" to "微风晴朗",
-    "✨" to "灵感闪现"
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JournalScreen(
@@ -149,6 +148,9 @@ fun JournalScreen(
     draftLocation: String?,
     isDayEditing: Boolean,
     streakDays: Int = 0,
+    todayWeatherLabel: String,
+    moodOptions: List<MoodOption>,
+    recentLocations: List<String> = emptyList(),
     onChangeView: (JournalViewMode) -> Unit,
     startEditing: Boolean = false,
     onOpenDetail: (String) -> Unit,
@@ -157,6 +159,10 @@ fun JournalScreen(
     onUpdateDraft: (String?, String?, String?) -> Unit,
     onUpdateDraftPhoto: (String?) -> Unit,
     onUpdateDraftLocation: (String?) -> Unit,
+    onAddCustomMood: (emoji: String, label: String) -> Unit,
+    onEditMood: (oldLabel: String, newEmoji: String, newLabel: String) -> Unit,
+    onRecordLocation: (String) -> Unit = {},
+    onCoordinatesResolved: (Double, Double) -> Unit = { _, _ -> },
     onSaveDayDraft: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrl: String?, location: String?) -> Unit,
     onSaveDayEntry: (title: String, content: String, moodLabel: String, moodEmoji: String, photoUrl: String?, location: String?) -> Unit,
     onUpdateEntry: (
@@ -206,26 +212,26 @@ fun JournalScreen(
         recordedMonthsByYear[selectedYear].orEmpty().ifEmpty { listOf(selectedMonth) }
     }
 
-    var customMoods by remember { mutableStateOf(INITIAL_MOODS) }
     var showCustomMoodDialog by remember { mutableStateOf(false) }
+    var editingMoodTarget by remember { mutableStateOf<MoodOption?>(null) }
+    var isLaunchingDayPhotoPicker by remember { mutableStateOf(false) }
+    val lastDraftPhotoMemoryKeyRef = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val dayPhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        isLaunchingDayPhotoPicker = false
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
             onUpdateDraftPhoto(uri.toString())
             onShowToast("已添加本地配图 📷")
         }
     }
 
     val (isDayLocating, requestRealDayLocation) = rememberDeviceLocationRequester(
+        recentLocations = recentLocations,
         onLocationResolved = onUpdateDraftLocation,
+        onRecordRecentLocation = onRecordLocation,
+        onCoordinatesResolved = onCoordinatesResolved,
         onShowToast = onShowToast
     )
 
@@ -761,7 +767,43 @@ fun JournalScreen(
             }
 
             JournalViewMode.DAY -> {
-                val chosenMood = customMoods.firstOrNull { it.second == draftMood } ?: customMoods.first()
+                val todayMonthKey = "${today.year}-${today.monthValue}"
+                val todaySavedEntry = remember(entries, todayMonthKey, today) {
+                    entries.firstOrNull {
+                        it.monthKey == todayMonthKey && it.dayNum == today.dayOfMonth
+                    }
+                }
+                val isPreviewingSavedToday = !isDayEditing &&
+                        todaySavedEntry != null &&
+                        draftTitle.isBlank() &&
+                        draftContent.isBlank() &&
+                        draftPhotoUrl == null
+                val displayedMoodLabel = if (isPreviewingSavedToday) {
+                    todaySavedEntry!!.moodTag.removePrefix("心情 · ").trim().ifBlank { draftMood }
+                } else {
+                    draftMood
+                }
+                val chosenMood = moodOptions.firstOrNull { it.label == displayedMoodLabel }
+                    ?: if (isPreviewingSavedToday && todaySavedEntry != null) {
+                        MoodOption(todaySavedEntry.mood.ifBlank { "😊" }, displayedMoodLabel)
+                    } else {
+                        moodOptions.firstOrNull() ?: MoodOption("🌿", "宁静专注")
+                    }
+                val displayedPhotoUrl = if (isPreviewingSavedToday) {
+                    draftPhotoUrl ?: todaySavedEntry?.photoUrl
+                } else {
+                    draftPhotoUrl
+                }
+                val displayedLocation = if (isPreviewingSavedToday) {
+                    draftLocation ?: todaySavedEntry?.location?.ifBlank { null }
+                } else {
+                    draftLocation
+                }
+                val displayedWeatherLabel = if (isPreviewingSavedToday && !todaySavedEntry?.weatherTag.isNullOrBlank()) {
+                    todaySavedEntry!!.weatherTag
+                } else {
+                    todayWeatherLabel
+                }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -877,6 +919,20 @@ fun JournalScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = WarmColors.CoffeePrimary
                                         )
+                                        if (todaySavedEntry != null) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = WarmColors.AmberGold.copy(alpha = 0.22f)
+                                            ) {
+                                                Text(
+                                                    text = "已记录",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WarmColors.CoffeePrimary,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -884,11 +940,7 @@ fun JournalScreen(
                                             shape = CircleShape,
                                             color = if (isDayEditing) WarmColors.SurfaceContainerHigh else WarmColors.AmberGold.copy(alpha = 0.25f),
                                             modifier = Modifier.clickable {
-                                                val next = !isDayEditing
-                                                onToggleDayEditing(next)
-                                                onShowToast(
-                                                    if (next) "已切换至编辑状态" else "已切换至预览模式"
-                                                )
+                                                onToggleDayEditing(!isDayEditing)
                                             }
                                         ) {
                                             Text(
@@ -908,12 +960,11 @@ fun JournalScreen(
                                                 onSaveDayDraft(
                                                     draftTitle.trim(),
                                                     draftContent.trim(),
-                                                    chosenMood.second,
-                                                    chosenMood.first,
+                                                    chosenMood.label,
+                                                    chosenMood.emoji,
                                                     draftPhotoUrl,
                                                     draftLocation
                                                 )
-                                                onToggleDayEditing(false)
                                             }
                                         ) {
                                             Text(
@@ -929,92 +980,15 @@ fun JournalScreen(
 
                                 HorizontalDivider(color = WarmColors.SurfaceContainer, thickness = 1.dp)
 
-                                // Mood Selector (Wrapped FlowRow matching Image 3 & 4)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = "选择今日心情与状态:",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = WarmColors.TextSecondary
-                                    )
-
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        customMoods.forEach { (emoji, label) ->
-                                            val selected = draftMood == label
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (selected) WarmColors.CoffeePrimary else WarmColors.SurfaceContainerLow,
-                                                border = BorderStroke(
-                                                    width = if (selected) 1.5.dp else 1.dp,
-                                                    color = if (selected) WarmColors.AmberAccent else WarmColors.CoffeePrimary.copy(alpha = 0.1f)
-                                                ),
-                                                shadowElevation = if (selected) 2.dp else 0.dp,
-                                                modifier = Modifier.clickable { onUpdateDraft(null, null, label) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Text(text = emoji, fontSize = 13.sp)
-                                                    Text(
-                                                        text = label,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (selected) Color.White else WarmColors.CoffeePrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Dashed "+ 自定义" pill
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .drawBehind {
-                                                    val stroke = Stroke(
-                                                        width = 1.2.dp.toPx(),
-                                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                                                    )
-                                                    drawRoundRect(
-                                                        color = WarmColors.CoffeePrimary.copy(alpha = 0.42f),
-                                                        cornerRadius = CornerRadius(size.height / 2, size.height / 2),
-                                                        style = stroke
-                                                    )
-                                                }
-                                                .clickable { showCustomMoodDialog = true }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Add,
-                                                    contentDescription = null,
-                                                    tint = WarmColors.CoffeePrimary,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = "自定义",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = WarmColors.CoffeePrimary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                MoodSelectorSection(
+                                    moodOptions = moodOptions,
+                                    selectedMood = displayedMoodLabel,
+                                    onMoodClick = { editingMoodTarget = it },
+                                    onOpenCustomDialog = { showCustomMoodDialog = true }
+                                )
 
                                 // Clean Paper-Style Title (Edit or Saved Preview)
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val todayMonthKey = "${today.year}-${today.monthValue}"
-                                    val todaySavedEntry = entries.firstOrNull {
-                                        it.monthKey == todayMonthKey && it.dayNum == today.dayOfMonth
-                                    }
                                     if (isDayEditing) {
                                         Box(
                                             modifier = Modifier
@@ -1098,71 +1072,76 @@ fun JournalScreen(
                                     }
                                 }
 
-                                // Attached photo or location preview
-                                if (draftPhotoUrl != null || draftLocation != null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                // Attached photo preview + fixed Today weather & location pills
+                                if (displayedPhotoUrl != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateContentSize(animationSpec = tween(180))
                                     ) {
-                                        if (draftPhotoUrl != null) {
-                                            Box(modifier = Modifier.size(76.dp)) {
-                                                AsyncImage(
-                                                    model = draftPhotoUrl,
-                                                    contentDescription = "日记配图",
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .border(
-                                                            1.dp,
-                                                            WarmColors.CoffeePrimary.copy(alpha = 0.15f),
-                                                            RoundedCornerShape(12.dp)
-                                                        )
-                                                )
-                                                Box(
+                                        val draftPhotoRequest = remember(displayedPhotoUrl) {
+                                            ImageRequest.Builder(context)
+                                                .data(displayedPhotoUrl)
+                                                .size(256)
+                                                .apply {
+                                                    lastDraftPhotoMemoryKeyRef[0]?.let {
+                                                        placeholderMemoryCacheKey(it)
+                                                    }
+                                                }
+                                                .build()
+                                        }
+                                        Box(modifier = Modifier.size(76.dp)) {
+                                            AsyncImage(
+                                                model = draftPhotoRequest,
+                                                contentDescription = "日记配图",
+                                                contentScale = ContentScale.Crop,
+                                                onSuccess = { result ->
+                                                    lastDraftPhotoMemoryKeyRef[0] = result.result.memoryCacheKey
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .border(
+                                                        1.dp,
+                                                        WarmColors.CoffeePrimary.copy(alpha = 0.15f),
+                                                        RoundedCornerShape(12.dp)
+                                                    )
+                                            )
+                                            if (isDayEditing) {
+                                                Surface(
+                                                    onClick = {
+                                                        lastDraftPhotoMemoryKeyRef[0] = null
+                                                        onUpdateDraftPhoto(null)
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.58f),
                                                     modifier = Modifier
                                                         .align(Alignment.TopEnd)
                                                         .padding(4.dp)
                                                         .size(20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.Black.copy(alpha = 0.58f))
-                                                        .clickable { onUpdateDraftPhoto(null) },
-                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Close,
-                                                        contentDescription = "移除图片",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Close,
+                                                            contentDescription = "移除图片",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
-                                        if (draftLocation != null) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = WarmColors.SurfaceContainerLow
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.LocationOn,
-                                                        contentDescription = null,
-                                                        tint = WarmColors.CoffeePrimary,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Text(
-                                                        text = draftLocation,
-                                                        fontSize = 11.5.sp,
-                                                        color = WarmColors.CoffeePrimary
-                                                    )
-                                                }
-                                            }
-                                        }
+                                    }
+                                }
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TodayWeatherPill(weatherLabel = displayedWeatherLabel)
+                                    if (displayedLocation != null) {
+                                        LocationTagPill(location = displayedLocation)
                                     }
                                 }
 
@@ -1175,34 +1154,57 @@ fun JournalScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier.clickable {
-                                                dayPhotoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
+                                        Surface(
+                                            onClick = {
+                                                if (!isDayEditing && todaySavedEntry != null) {
+                                                    onToggleDayEditing(true)
+                                                    return@Surface
+                                                }
+                                                if (!isLaunchingDayPhotoPicker) {
+                                                    isLaunchingDayPhotoPicker = true
+                                                    runCatching {
+                                                        dayPhotoPickerLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }.onFailure {
+                                                        isLaunchingDayPhotoPicker = false
+                                                        onShowToast("无法打开相册，请稍后重试")
+                                                    }
+                                                }
                                             },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            enabled = !isLaunchingDayPhotoPicker,
+                                            shape = CircleShape,
+                                            color = Color.Transparent
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.AddPhotoAlternate,
-                                                contentDescription = "照片",
-                                                tint = WarmColors.AmberGold,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "照片",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = WarmColors.CoffeePrimary
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AddPhotoAlternate,
+                                                    contentDescription = "照片",
+                                                    tint = WarmColors.AmberGold,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "照片",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = WarmColors.CoffeePrimary
+                                                )
+                                            }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.clickable(enabled = !isDayLocating) {
+                                        Surface(
+                                            onClick = {
+                                                if (!isDayEditing && todaySavedEntry != null) {
+                                                    onToggleDayEditing(true)
+                                                    return@Surface
+                                                }
                                                 if (draftLocation != null) {
                                                     onUpdateDraftLocation(null)
                                                     onShowToast("已移除位置信息")
@@ -1210,25 +1212,44 @@ fun JournalScreen(
                                                     requestRealDayLocation()
                                                 }
                                             },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            enabled = !isDayLocating,
+                                            shape = CircleShape,
+                                            color = Color.Transparent
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.LocationOn,
-                                                contentDescription = "定位",
-                                                tint = WarmColors.AmberGold,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = if (isDayLocating) "定位中..." else "定位",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = WarmColors.CoffeePrimary
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (isDayLocating) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(13.dp),
+                                                        strokeWidth = 1.6.dp,
+                                                        color = WarmColors.AmberGold
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.LocationOn,
+                                                        contentDescription = "定位",
+                                                        tint = WarmColors.AmberGold,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (isDayLocating) "定位中..." else "定位",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = WarmColors.CoffeePrimary
+                                                )
+                                            }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.clickable {
+                                        Surface(
+                                            onClick = {
+                                                if (!isDayEditing && todaySavedEntry != null) {
+                                                    onToggleDayEditing(true)
+                                                    return@Surface
+                                                }
                                                 val appended = if (draftContent.isBlank()) {
                                                     "微风吹过窗棂，记录下此刻松弛而安静的感受。"
                                                 } else {
@@ -1238,47 +1259,61 @@ fun JournalScreen(
                                                 onToggleDayEditing(true)
                                                 onShowToast("语音转文字已插入日记正文 🎙️")
                                             },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            shape = CircleShape,
+                                            color = Color.Transparent
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Mic,
-                                                contentDescription = "语音",
-                                                tint = WarmColors.AmberGold,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "语音",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = WarmColors.CoffeePrimary
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Mic,
+                                                    contentDescription = "语音",
+                                                    tint = WarmColors.AmberGold,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "语音",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = WarmColors.CoffeePrimary
+                                                )
+                                            }
                                         }
                                     }
 
                                     Button(
                                         onClick = {
-                                            onSaveDayEntry(
-                                                draftTitle.trim(),
-                                                draftContent.trim(),
-                                                chosenMood.second,
-                                                chosenMood.first,
-                                                draftPhotoUrl,
-                                                draftLocation
-                                            )
+                                            if (!isDayEditing && todaySavedEntry != null) {
+                                                onToggleDayEditing(true)
+                                            } else {
+                                                onSaveDayEntry(
+                                                    draftTitle.trim(),
+                                                    draftContent.trim(),
+                                                    chosenMood.label,
+                                                    chosenMood.emoji,
+                                                    draftPhotoUrl,
+                                                    draftLocation
+                                                )
+                                            }
                                         },
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary),
                                         contentPadding = PaddingValues(horizontal = 15.dp, vertical = 7.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Check,
+                                            imageVector = if (!isDayEditing && todaySavedEntry != null) Icons.Outlined.EditNote else Icons.Filled.Check,
                                             contentDescription = null,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "完成创建",
+                                            text = when {
+                                                !isDayEditing && todaySavedEntry != null -> "编辑日记"
+                                                todaySavedEntry != null -> "保存修改"
+                                                else -> "完成创建"
+                                            },
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -1341,61 +1376,22 @@ fun JournalScreen(
         }
     }
 
-    if (showCustomMoodDialog) {
-        var moodLabel by remember { mutableStateOf("") }
-        var selectedEmoji by remember { mutableStateOf("🏷️") }
-        val emojiChoices = listOf("🏷️", "📖", "🍵", "🌙", "🎧", "🌸")
-        AlertDialog(
-            onDismissRequest = { showCustomMoodDialog = false },
-            containerColor = WarmColors.SurfaceWhite,
-            title = { Text("自定义今日心情", fontWeight = FontWeight.Bold, color = WarmColors.CoffeePrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        emojiChoices.forEach { emoji ->
-                            val picked = selectedEmoji == emoji
-                            Surface(
-                                shape = CircleShape,
-                                color = if (picked) WarmColors.AmberGold.copy(alpha = 0.25f) else WarmColors.SurfaceContainerLow,
-                                border = if (picked) BorderStroke(1.dp, WarmColors.AmberAccent) else null,
-                                modifier = Modifier.clickable { selectedEmoji = emoji }
-                            ) {
-                                Text(
-                                    text = emoji,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(8.dp)
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = moodLabel,
-                        onValueChange = { moodLabel = it },
-                        label = { Text("心情标签名称") },
-                        placeholder = { Text("如：惬意阅读") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+    if (showCustomMoodDialog || editingMoodTarget != null) {
+        val target = editingMoodTarget
+        CustomMoodDialog(
+            initialMood = target,
+            onDismiss = {
+                showCustomMoodDialog = false
+                editingMoodTarget = null
+            },
+            onConfirm = { emoji, label ->
+                showCustomMoodDialog = false
+                editingMoodTarget = null
+                if (target != null) {
+                    onEditMood(target.label, emoji, label)
+                } else {
+                    onAddCustomMood(emoji, label)
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = moodLabel.trim()
-                        if (trimmed.isNotEmpty()) {
-                            if (customMoods.none { it.second == trimmed }) {
-                                customMoods = customMoods + (selectedEmoji to trimmed)
-                            }
-                            onUpdateDraft(null, null, trimmed)
-                            onShowToast("已添加自定义心情: $trimmed")
-                        }
-                        showCustomMoodDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = WarmColors.CoffeePrimary)
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomMoodDialog = false }) { Text("取消") }
             }
         )
     }

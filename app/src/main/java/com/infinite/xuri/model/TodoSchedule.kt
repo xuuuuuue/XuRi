@@ -310,6 +310,17 @@ fun solarTermForDate(date: LocalDate = LocalDate.now()): SolarTermInfo {
     )
 }
 
+fun splitWeatherIconAndText(weatherLabel: String): Pair<String, String> {
+    val trimmed = weatherLabel.trim()
+    if (trimmed.isEmpty()) return "🌤️" to "晴朗"
+    val parts = trimmed.split(Regex("""\s+"""), limit = 2)
+    return if (parts.size >= 2) {
+        parts[0] to parts[1]
+    } else {
+        "🌤️" to parts[0]
+    }
+}
+
 fun chineseWeekdayFull(date: LocalDate): String = when (date.dayOfWeek) {
     java.time.DayOfWeek.MONDAY -> "星期一"
     java.time.DayOfWeek.TUESDAY -> "星期二"

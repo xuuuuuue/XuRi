@@ -58,6 +58,11 @@ data class CustomTodoCategory(
     val colorHex: Long
 )
 
+data class MoodOption(
+    val emoji: String,
+    val label: String
+)
+
 data class TodoItem(
     val id: String,
     val title: String,
