@@ -1332,6 +1332,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 chatDao.insertMessage(aiMsg.toEntity(sessionId, now + 1))
                 reloadChatSessions()
+                // AI 对话中可能直接增删改了日记或待办，同步拉取后端最新列表保持端云一致
+                refreshFromRemote()
             }.onFailure { err ->
                 val errMsg = ChatMessage(
                     id = "err-$now",
