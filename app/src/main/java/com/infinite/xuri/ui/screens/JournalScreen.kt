@@ -139,6 +139,25 @@ private fun buildCurrentWeekStrip(today: LocalDate, entries: List<JournalEntry>)
     }
 }
 
+/** 日记搜索匹配：标题关键词 / 正文内容 / 心情图标 / 心情标签 / 标签，空格分隔多词需全部命中，支持 "#标签" 写法。 */
+private fun matchesJournalQuery(entry: JournalEntry, query: String): Boolean {
+    val tokens = query.trim().lowercase()
+        .split(Regex("\\s+"))
+        .map { it.trimStart('#') }
+        .filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return true
+    val moodTagClean = entry.moodTag.removePrefix("心情 · ").trim()
+    val haystacks = buildList {
+        add(entry.title)
+        add(entry.content)
+        add(entry.mood)
+        add(entry.moodTag)
+        add(moodTagClean)
+        addAll(entry.tags)
+    }.map { it.lowercase() }
+    return tokens.all { token -> haystacks.any { it.contains(token) } }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JournalScreen(
@@ -258,8 +277,8 @@ fun JournalScreen(
                     value = searchQuery,
                     onValueChange = {
                         searchQuery = it
-                        if (it.isNotBlank() && activeView != JournalViewMode.WEEK) {
-                            onChangeView(JournalViewMode.WEEK)
+                        if (it.isNotBlank() && activeView != JournalViewMode.DAY) {
+                            onChangeView(JournalViewMode.DAY)
                         }
                     },
                     placeholder = { Text("搜索日记、关键词、心情...", fontSize = 14.sp, color = WarmColors.TextPlaceholder) },
@@ -502,15 +521,7 @@ fun JournalScreen(
             JournalViewMode.WEEK -> {
                 val filtered = remember(entries, searchQuery) {
                     if (searchQuery.isBlank()) entries
-                    else {
-                        val q = searchQuery.trim().lowercase()
-                        entries.filter {
-                            it.title.lowercase().contains(q) ||
-                                    it.content.lowercase().contains(q) ||
-                                    it.moodTag.lowercase().contains(q) ||
-                                    it.tags.any { tag -> tag.lowercase().contains(q) }
-                        }
-                    }
+                    else entries.filter { matchesJournalQuery(it, searchQuery) }
                 }
                 val weekStripDays = remember(entries, today) {
                     buildCurrentWeekStrip(today, entries)
@@ -816,11 +827,97 @@ fun JournalScreen(
                     todaySavedEntry?.let { onSyncTodayEntry(it) }
                 }
 
+                // 日视图搜索：按关键词/内容/心情图标/心情标签/标签过滤，并定位到命中日记卡片顶部
+                val isSearchingDay = searchQuery.isNotBlank()
+                val daySearchResults = remember(entries, searchQuery, isSearchingDay) {
+                    if (isSearchingDay) entries.filter { matchesJournalQuery(it, searchQuery) } else emptyList()
+                }
+                val dayListState = rememberLazyListState()
+                LaunchedEffect(isSearchingDay, searchQuery, daySearchResults.map { it.id }) {
+                    if (isSearchingDay && daySearchResults.isNotEmpty()) {
+                        // 0 为搜索结果标题，1 为第一张命中日记卡片，滚动使其顶部对齐
+                        dayListState.animateScrollToItem(1)
+                    } else {
+                        dayListState.scrollToItem(0)
+                    }
+                }
+
                 LazyColumn(
+                    state = dayListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (isSearchingDay) {
+                        item(key = "day-search-header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "搜索结果",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WarmColors.CoffeePrimary
+                                )
+                                Text(
+                                    text = "共 ${daySearchResults.size} 篇 · 关键词「${searchQuery.trim()}」",
+                                    fontSize = 12.sp,
+                                    color = WarmColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false).padding(start = 12.dp)
+                                )
+                            }
+                        }
+                        if (daySearchResults.isEmpty()) {
+                            item(key = "day-search-empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = WarmColors.SurfaceWhite,
+                                    border = BorderStroke(1.dp, WarmColors.CoffeePrimary.copy(alpha = 0.08f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SearchOff,
+                                            contentDescription = null,
+                                            tint = WarmColors.TextPlaceholder,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text(
+                                            text = "没有找到匹配的日记",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = WarmColors.TextMain
+                                        )
+                                        Text(
+                                            text = "试试日记标题、正文、心情图标或标签",
+                                            fontSize = 12.sp,
+                                            color = WarmColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(daySearchResults.size, key = { "day-search-${daySearchResults[it].id}" }) { idx ->
+                                val entry = daySearchResults[idx]
+                                TimelineJournalRecordCard(
+                                    entry = entry,
+                                    isFirst = idx == 0,
+                                    onClick = { onOpenDetail(entry.id) }
+                                )
+                            }
+                        }
+                        item(key = "day-search-bottom-spacer") { Spacer(modifier = Modifier.height(72.dp)) }
+                    } else {
                     // 1. Date Banner Card (Matches Image 4)
                     item {
                         Surface(
@@ -1400,6 +1497,7 @@ fun JournalScreen(
                     }
 
                     item { Spacer(modifier = Modifier.height(72.dp)) }
+                    }
                 }
             }
 
